@@ -41,7 +41,7 @@ confirm the client's files actually match that server's. Singleplayer and LAN wo
 - Which source won for this domain?
 - Which domains are partial or missing?
 - Which species have only fallback or bundled information?
-- Where do optional integrations (CobbleRegions, CobbleCrew) contribute data?
+- Where do optional integrations (region mods, CobbleCrew) contribute data?
 
 When sources disagree, prefer the source closest to actual player experience and make the
 disagreement inspectable.

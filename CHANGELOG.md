@@ -2,26 +2,23 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
-## [2.33.0] - 2026-11-28
+## [2.33.1] - 2026-11-28
 
-Mostly for worlds with CobbleRegions and CobbleTerrain, nothing looks different if you don't play with those.
-
-### Regions
-- Spawn pages follow the region's Pokémon list. Ledyba doesn't claim to spawn in Kanto anymore, and an Alolan form only shows where the region really has it. Turn the filter off on the server and everything is listed again.
-- Every page says which regions a spawn happens in, with the actual places under each one, like Viridian Forest or Mt. Moon. No more walls of biome ids.
-- Levels are the ones you'll meet there (Viridian Forest is 10-14), not what the spawn file says. Evolved Pokémon don't show up below the level they evolve at.
-- A star means the place makes that Pokémon a lot more common.
-- Feebas tells you it's only on a few hidden spots.
-- Herds are cut down to the members that region has.
-- If a Pokémon has no wild spawn anywhere it says so on the Obtainment tab, along with what you can do about it (evolve something, raids, fossils).
-- Puzzle rewards are listed: the Dratini in Dragon's Den, Route 16's Snorlax, the fossils in the Ruins of Alph and the rest of them. Legendaries with a spot of their own say where that is.
-
-### Servers
-- The server side of the mod sends all of that, so update it there too. An older one still works, you just get the places and levels without the region filter.
+### Spawns
+- If a datapack changes one of Cobblemon's spawn files (or another mod's), you only see the datapack's version. On servers the old spawns used to be listed right next to the new ones, even when the pack had turned them off.
 
 ### Fixes
 - REI sometimes reloaded one extra time after joining a server because it caught the Pokémon list half built.
-- If the server's data arrived while the list was still loading it could get missed until you rejoined.
+- When the server's data arrived while the list was still loading, it could get missed until you rejoined.
+- A spawn file with its mod requirement written wrong could stop the server from sending anything to anybody.
+
+### Worlds split into regions
+Skip this part unless your world has regions with their own Pokémon lists. Without those your spawn pages look the way they always did.
+
+- Spawn pages name the region and the places in it, with the levels you'll meet there. A star means it's much more common in that place.
+- Pokémon the region doesn't have aren't listed for it, herds included.
+- The Obtainment tab points out when no wild spawn is listed anywhere, plus what else you can try. That needs the mod on the server too, CobbleDex won't guess without it.
+- Puzzle rewards and legendary spots show up there as well.
 
 ## [2.32.18] - 2026-11-23
 
@@ -861,7 +858,7 @@ fixes for EMI.
 
 ### Fixed
 - More reliable data source detection, including a rare case where local-file data could override server-synced data on singleplayer worlds.
-- Optional CobbleRegions integration now reports a real failure instead of silently going quiet if that mod ever changes its API.
+- The optional region integration now reports a real failure instead of silently going quiet if that mod ever changes its API.
 - Panels that end up taller than the viewer frame now get logged so an overly long page is discoverable instead of just looking cut off.
 
 ### Internal
@@ -878,7 +875,7 @@ fixes for EMI.
 - On dedicated servers, Pokédex Info now shows egg groups, egg cycles, catch rate, base friendship, EV yield and base experience yield, which were previously blank.
 - Evolution and spawn pages now warn (on hover) when their data could only come from your local files and might not match the server, instead of silently showing possibly-wrong info. `/cobbledex stats` shows where each category's data came from.
 - EMI now shows the correct sprite for alternate forms in its browse list.
-- Spawn region names (CobbleRegions) now show in singleplayer, not only on servers.
+- Spawn region names now show in singleplayer, not only on servers.
 - Riding and spawn-region data no longer go missing after other data loads.
 - Fixed a stray artefact and some internal cleanup.
 
@@ -965,7 +962,7 @@ fixes for EMI.
 ## [2.0.4] - 2026-08-02
 
 ### Added
-- Added optional CobbleRegions integration that shows the regions where a Pokemon can spawn under its configured roster rules, synchronized from the server for REI, JEI, and EMI.
+- Added optional region integration that shows the regions where a Pokemon can spawn under its configured roster rules, synchronized from the server for REI, JEI, and EMI.
 
 ### Fixed
 - Fixed blank extra-information tooltips in REI and EMI by registering panel hover content through each viewer's native tooltip layer.
