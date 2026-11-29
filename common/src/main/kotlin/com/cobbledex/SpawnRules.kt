@@ -107,12 +107,17 @@ class SpawnRules(
     private val resolved = HashMap<Pair<List<String>, List<String>>, Set<String>?>()
     private val named = HashMap<Pair<WorldFacts.Place, String>, List<WorldFacts.Listed>>()
 
-    fun apply(spawns: Map<String, List<SpawnInfo>>): Result {
+    /** Unless [sure], a species that would lose every spawn keeps them all as they were. */
+    fun apply(spawns: Map<String, List<SpawnInfo>>, sure: Boolean = facts.dims.isNotEmpty()): Result {
         val out = LinkedHashMap<String, List<SpawnInfo>>()
         val gone = HashSet<String>()
         for ((key, list) in spawns) {
             val kept = list.flatMap { if (it.herd != null) herd(it, it.herd) else listOfNotNull(single(it)) }
-            if (kept.isNotEmpty()) out[key] = kept else if (list.isNotEmpty()) gone += key
+            when {
+                kept.isNotEmpty() -> out[key] = kept
+                !sure -> out[key] = list
+                list.isNotEmpty() -> gone += key
+            }
         }
         return Result(out, gone)
     }

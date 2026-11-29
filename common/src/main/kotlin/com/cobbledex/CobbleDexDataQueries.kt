@@ -8,8 +8,7 @@ class CobbleDexDataQueries(private val snapshot: CobbleDexDataSnapshot) {
     fun getSpawnsFor(species: String): List<SpawnInfo> =
         snapshot.spawnsBySpecies[SpeciesNameNormalizer.normalize(species)] ?: emptyList()
 
-    /** The biome (of those this spawn lists) with clearly better odds, or null when it's close. */
-    /** The regions leave this species no wild spawn, see [SpawnRules]. */
+    /** No spawn listed for it is left in the world's regions, see [SpawnRules]. */
     fun notWild(species: String): Boolean = SpeciesNameNormalizer.normalize(species) in snapshot.notWild
 
     fun inRaids(species: String): Boolean {
@@ -19,6 +18,7 @@ class CobbleDexDataQueries(private val snapshot: CobbleDexDataSnapshot) {
         return (if (form == null) key else "$key:$form") in snapshot.raidSpecies
     }
 
+    /** The biome (of those this spawn lists) with clearly better odds, or null when it's close. */
     fun bestSpawnBiomeForWay(spawn: SpawnInfo): String? =
         SpawnBiomeRanking.bestBiomeForWay(spawn, snapshot.spawnBiomeCrowd)
 

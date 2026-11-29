@@ -21,7 +21,7 @@ data class CobbleDexDataSnapshot(
     val herdsBySpecies: Map<String, List<HerdInfo>> = emptyMap(),
     /** Every herd once, deduped by roster - the browsable list for the Herds category. */
     val allHerds: List<HerdInfo> = emptyList(),
-    /** Species the world's regions leave with no wild spawn at all. */
+    /** Species with no listed spawn left in the world's regions. Empty when we can't see all of them. */
     val notWild: Set<String> = emptySet(),
     /** What raid dens hold, only known on worlds with regions. */
     val raidSpecies: Set<String> = emptySet(),

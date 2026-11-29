@@ -209,26 +209,9 @@ object SpawnDataIndex {
     }
 
     /**
-     * Rebuild the whole index from the sources available on this client.
-     *
-     * CobbleDex sends no packets of its own. There is exactly one load path, and it merges
-     * **per field** from three sources, best first:
-     *
-     *  1. [DataSourceTier.COBBLEMON] - Cobblemon's own client registries. On a server these are
-     *     what Cobblemon's `species_sync` delivered, so they already reflect the server's
-     *     datapacks. This covers base stats, types, abilities, learnsets, drops, forms, riding,
-     *     dex numbers and dex-entry keys.
-     *  2. [DataSourceTier.LOCAL_FILES] - this client's mod JARs, `datapacks/` and resource packs
-     *     ([JarDataCache]). Consulted **only** for what Cobblemon does not put on the wire:
-     *     evolutions, pre-evolutions, egg groups/cycles, catch rate, base friendship, EV yield,
-     *     base experience yield, spawn pools, and fossil item predicates. (Verified against
-     *     Cobblemon 1.7's `Species.encode`/`FormData.encode`: none of those fields are encoded.)
-     *  3. [DataSourceTier.BUILT_IN] - tables compiled into CobbleDex (type chart, natures), which
-     *     never need a source at all.
-     *
-     * Fields are never taken from a lower tier when a higher one supplied them, and a lower tier
-     * is never rejected wholesale just because a higher one returned something - each gap is
-     * filled on its own.
+     * Merges field by field, best source first: Cobblemon's own client registries, then files
+     * ([JarDataCache]: the server's when a companion sent them, else this client's) for what Cobblemon
+     * doesn't sync, then the built-in tables. Lower sources only fill gaps.
      */
     private fun doLoad() {
         draft = published
@@ -275,14 +258,7 @@ object SpawnDataIndex {
         dataVersion++
         draft?.let { published = it }
 
-        // This load's data is current as of right now - tell CobblemonDataSignal so its very next
-        // per-second sample compares against *this*, not against NO_SAMPLE. Without this, the first
-        // sample after any load (including the very first one, moments after JEI's own initial
-        // registration) unconditionally reported "changed" - not because anything had, but because
-        // nothing had been sampled yet in this process - and forced an immediate, redundant second
-        // reload on every fresh launch (issue #43, still reproducing after 2.25.1/2.25.2 - the
-        // forced reset on join was gone, but this gap meant the very first sample recreated the
-        // same symptom by itself).
+        // the next sample compares against this load, or the first one after it always reloads again (#43)
         CobblemonDataSignal.markCurrent()
 
         // REI reads live data through its dynamic generator, but JEI and EMI register their
@@ -388,13 +364,20 @@ object SpawnDataIndex {
     /** Cuts the spawns down to what the world's regions really allow. Does nothing in a world without any. */
     private fun applyWorldRules() {
         val facts = WorldView.facts()
-        val result = facts?.let { WorldView.rules(it, evolutionsBySpecies) }?.apply(spawnsBySpecies)
+        val result = try {
+            // with only this client's files to go on, the server may have spawns they don't
+            val sure = facts?.dims?.isNotEmpty() == true && spawnSourceTier != DataSourceTier.LOCAL_FILES
+            facts?.let { WorldView.rules(it, evolutionsBySpecies) }?.apply(spawnsBySpecies, sure)
+        } catch (e: Exception) {
+            DebugLog.warn("Region spawn rules failed: ${e.message}")
+            null
+        }
         snapshot = snapshot.copy(notWild = result?.gone.orEmpty(), raidSpecies = facts?.raids.orEmpty())
         if (facts == null || result == null) return
         spawnsBySpecies = result.spawns
         DebugLog.info(
             "Region spawn rules: ${facts.regions.size} regions (${facts.regions.count { it.roster != null }} filtered), " +
-                "${facts.places.size} place biomes, ${result.gone.size} species not wild here"
+                "${facts.places.size} place biomes, ${result.gone.size} species without a listed spawn"
         )
     }
 
