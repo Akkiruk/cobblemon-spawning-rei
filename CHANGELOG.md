@@ -2,6 +2,27 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.0] - 2026-11-28
+
+Mostly for worlds with CobbleRegions and CobbleTerrain, nothing looks different if you don't play with those.
+
+### Regions
+- Spawn pages follow the region's Pokémon list. Ledyba doesn't claim to spawn in Kanto anymore, and an Alolan form only shows where the region really has it. Turn the filter off on the server and everything is listed again.
+- Every page says which regions a spawn happens in, with the actual places under each one, like Viridian Forest or Mt. Moon. No more walls of biome ids.
+- Levels are the ones you'll meet there (Viridian Forest is 10-14), not what the spawn file says. Evolved Pokémon don't show up below the level they evolve at.
+- A star means the place makes that Pokémon a lot more common.
+- Feebas tells you it's only on a few hidden spots.
+- Herds are cut down to the members that region has.
+- If a Pokémon has no wild spawn anywhere it says so on the Obtainment tab, along with what you can do about it (evolve something, raids, fossils).
+- Puzzle rewards are listed: the Dratini in Dragon's Den, Route 16's Snorlax, the fossils in the Ruins of Alph and the rest of them. Legendaries with a spot of their own say where that is.
+
+### Servers
+- The server side of the mod sends all of that, so update it there too. An older one still works, you just get the places and levels without the region filter.
+
+### Fixes
+- REI sometimes reloaded one extra time after joining a server because it caught the Pokémon list half built.
+- If the server's data arrived while the list was still loading it could get missed until you rejoined.
+
 ## [2.32.18] - 2026-11-23
 
 ### Icons
