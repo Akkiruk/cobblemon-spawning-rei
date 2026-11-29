@@ -4,6 +4,8 @@ import com.cobbledex.sync.ServerOverlay
 import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -97,6 +99,27 @@ class ServerDataViewTest {
         assertNull(JarDataCache.getCachedSpawns()["clientmon"])
         assertEquals(45, JarDataCache.getCachedTraits()["fakemon"]?.catchRate)
         assertEquals("Fake Pack", JarDataCache.getCachedSpeciesProvenance()["fakemon"])
+    }
+
+    @Test
+    fun aPacksSpawnFileTakesThePlaceOfTheMods() {
+        for (name in listOf("folder", "zipped", "off", "kept", "synced")) {
+            write(modsDir.resolve("goodmod/data/goodmod/spawn_pool_world/sub/$name.json"), spawnPool.format("old$name"))
+        }
+        write(gameDir.resolve("datapacks/localpack/data/goodmod/spawn_pool_world/sub/folder.json"), spawnPool.format("newfolder"))
+        write(gameDir.resolve("datapacks/localpack/data/goodmod/spawn_pool_world/sub/off.json"), """{"enabled":false,"spawns":[]}""")
+        ZipOutputStream(Files.newOutputStream(gameDir.resolve("datapacks/pack.zip"))).use { zip ->
+            zip.putNextEntry(ZipEntry("data/goodmod/spawn_pool_world/sub/zipped.json"))
+            zip.write(spawnPool.format("newzipped").toByteArray())
+        }
+        JarDataCache.rebuildWith(roots())
+        assertEquals(setOf("newfolder", "newzipped", "oldkept", "oldsynced", "clientmon"), JarDataCache.getCachedSpawns().keys)
+
+        val overlay = serverOverlay()
+        val pools = mapOf("goodmod:spawn_pool_world/sub/synced.json" to json(spawnPool.format("newsynced")))
+        ServerDataView.set(ServerOverlay(overlay.hash, overlay.categories + ("spawn_pool_world" to pools), overlay.serverMods))
+        JarDataCache.rebuildForDataView()
+        assertEquals(setOf("oldfolder", "oldzipped", "oldoff", "oldkept", "newsynced"), JarDataCache.getCachedSpawns().keys)
     }
 
     @Test

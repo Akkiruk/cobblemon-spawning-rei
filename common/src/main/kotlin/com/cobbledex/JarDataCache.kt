@@ -376,16 +376,9 @@ object JarDataCache {
         )
         WorldFacts(places = terrain.places(), finds = finds)
     } catch (e: Exception) {
-        DebugLog.warn("JarDataCache: could not read CobbleTerrain's places: ${e.message}")
+        DebugLog.warn("JarDataCache: could not read the world's places: ${e.message}")
         null
     }
-
-    /**
-     * A datapack file takes the place of a mod's with the same id. Only kept to where the regions need the
-     * spawn list to be exact.
-     */
-    private fun packsReplaceFiles(): Boolean =
-        ServerDataView.world() != null || knownModRoots.any { it.id == "cobbleregions" || it.id == "cobbleterrain" }
 
     private fun parseSpawnsFromJars(modRoots: List<Path>, presets: Map<String, JsonObject>): Map<String, List<SpawnInfo>> {
         val result = mutableMapOf<String, MutableList<SpawnInfo>>()
@@ -417,6 +410,7 @@ object JarDataCache {
 
         val sources = mutableListOf<Pair<Path, String>>() // (dataDir, namespace)
         val packSources = mutableListOf<Pair<Path, String>>()
+        // a pack's file takes the place of a mod's with the same id
         val replaced = HashSet<String>()
         fun fileId(spawnDir: Path, ns: String, file: Path) = "$ns:spawn_pool_world/" + spawnDir.relativize(file).joinToString("/")
 
@@ -474,12 +468,8 @@ object JarDataCache {
             } catch (_: Exception) {}
         }
 
-        if (packsReplaceFiles()) {
-            for ((spawnDir, ns) in packSources) {
-                runCatching { Files.walk(spawnDir, 10).use { files -> files.forEach { replaced += fileId(spawnDir, ns, it) } } }
-            }
-        } else {
-            replaced.clear()
+        for ((spawnDir, ns) in packSources) {
+            runCatching { Files.walk(spawnDir, 10).use { files -> files.forEach { replaced += fileId(spawnDir, ns, it) } } }
         }
 
         for ((spawnDir, ns) in sources + packSources) {
