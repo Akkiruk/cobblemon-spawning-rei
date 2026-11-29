@@ -330,6 +330,16 @@ class ServerSyncServiceTest {
     }
 
     @Test
+    fun aBadlyWrittenModRequirementDoesNotStopTheRest() {
+        val odd = SourceFile("spawn_pool_world", "pack:spawn_pool_world/odd.json", "file/pack", """{"neededInstalledMods":"cobblemon","spawns":[]}""")
+        val t = FakeTransport().awareOf(alice)
+        val s = service(t, data = files() + odd)
+        s.handleRequest(alice, "alice", request())
+        repeat(5) { s.tick() }
+        assertEquals(SyncProtocol.STATUS_INCOMING, t.headers(alice).single().status)
+    }
+
+    @Test
     fun transfersAreSpreadOverTicksWithinThePerTickBudget() {
         val t = FakeTransport().awareOf(alice, bob)
         val s = service(t, data = noisy(150))

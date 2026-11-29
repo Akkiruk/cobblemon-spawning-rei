@@ -79,11 +79,11 @@ object ServerSyncRuntime {
 
     fun tick() {
         val s = service ?: return
-        collectNow?.let {
-            collectNow = null
-            collectInBackground(s, it)
-        }
         try {
+            collectNow?.let {
+                collectNow = null
+                collectInBackground(s, it)
+            }
             s.tick()
         } catch (e: Throwable) {
             log.warn("CobbleDex sync tick failed: {}", e.toString())

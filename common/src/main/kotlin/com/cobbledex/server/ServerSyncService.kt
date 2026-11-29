@@ -9,6 +9,7 @@ import com.cobbledex.sync.SyncProtocol
 import com.cobbledex.sync.SyncRequestBody
 import com.cobbledex.sync.SyncRequestPayload
 import com.cobbledex.sync.SyncServerTransport
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -263,7 +264,7 @@ class ServerSyncService(
      * and a file that doesn't apply is one the client shouldn't list.
      */
     private fun poolApplies(json: JsonObject): Boolean {
-        fun ids(key: String) = json.getAsJsonArray(key)?.mapNotNull { if (it.isJsonPrimitive) it.asString else null }.orEmpty()
+        fun ids(key: String) = (json.get(key) as? JsonArray)?.mapNotNull { if (it.isJsonPrimitive) it.asString else null }.orEmpty()
         return ids("neededInstalledMods").all { it in serverMods } && ids("neededUninstalledMods").none { it in serverMods }
     }
 
