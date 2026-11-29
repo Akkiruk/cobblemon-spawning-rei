@@ -1,6 +1,6 @@
 package com.cobbledex
 
-import com.google.gson.JsonArray
+import com.cobbledex.sync.WorldFacts
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.InputStreamReader
@@ -87,6 +87,36 @@ object ObtainmentDataLoader {
             DebugLog.info("Loaded $totalEntries special obtainment entries for ${result.size} species")
         }
         return result
+    }
+
+    /** What the world's own places hand out, see [WorldFacts.finds]. An item counts when it leads to a Pokémon. */
+    fun fromPlaces(
+        facts: WorldFacts,
+        known: Map<String, List<ObtainmentInfo>>,
+        fossils: Map<String, List<FossilCombo>>,
+    ): Map<String, List<ObtainmentInfo>> {
+        val out = mutableMapOf<String, MutableList<ObtainmentInfo>>()
+        fun add(species: String, method: String, key: String, vararg args: String, items: List<String> = emptyList()) {
+            out.getOrPut(species) { mutableListOf() }.add(
+                ObtainmentInfo(
+                    pokemon = species, method = method, description = "", descriptionKey = "cobbledex-rei-emi-jei.obtainment.$key",
+                    descriptionArgs = args.toList(), items = items, source = "world",
+                )
+            )
+        }
+        for (find in facts.finds) {
+            val region = facts.regionName(find.region)
+            when (find.kind) {
+                "puzzle" -> add(find.what, "puzzle", "find.puzzle", find.place, region, "${find.level ?: 1}")
+                "spot" -> add(find.what, "spot", "find.spot", find.place, region)
+                "item" -> {
+                    val from = fossils.filterValues { combos -> combos.any { find.what in it.fossilItems } }.keys +
+                        known.filterValues { infos -> infos.any { find.what in it.items } }.keys
+                    for (species in from) add(species, "puzzle", "find.item", find.place, region, items = listOf(find.what))
+                }
+            }
+        }
+        return out
     }
 
     private fun scanDatapacksDir(datapacksDir: Path, result: MutableMap<String, MutableList<ObtainmentInfo>>): Int {

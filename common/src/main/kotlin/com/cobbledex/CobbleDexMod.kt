@@ -76,6 +76,11 @@ object CobbleDexMod {
             return
         }
 
+        if (WorldView.consumeChange()) {
+            SpawnDataIndex.rebuildAsync()
+            return
+        }
+
         if (JarDataCache.consumeLateReady()) {
             SpawnDataIndex.rebuildAsync()
             return
@@ -110,6 +115,7 @@ object CobbleDexMod {
         tickCounter = 0
         PokemonSpriteAtlas.resetEnsureAttempt()
         refreshLocalDatapackLayer()
+        WorldView.onJoin()
     }
 
     /**
@@ -140,5 +146,6 @@ object CobbleDexMod {
     fun onLeftWorld() {
         tickCounter = 0
         PokemonSpriteAtlas.resetEnsureAttempt()
+        WorldView.onLeave()
     }
 }

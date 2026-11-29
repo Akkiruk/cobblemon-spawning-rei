@@ -113,6 +113,7 @@ object PayloadWriter {
         skippedMods: Collection<String> = emptyList(),
         origin: (SourceFile) -> String? = { null },
         namespaces: Collection<String> = emptyList(),
+        world: JsonObject? = null,
     ): BuiltPayload {
         val sink = ByteArrayOutputStream()
         var raw = 0
@@ -145,6 +146,10 @@ object PayloadWriter {
                 w.name("namespaces").beginArray()
                 namespaces.sorted().forEach { w.value(it) }
                 w.endArray()
+            }
+            if (world != null) {
+                w.name("world")
+                gson.toJson(world, w)
             }
             w.name("categories").beginObject()
             val byCategory = files.groupBy { it.category }
@@ -189,6 +194,8 @@ class ServerOverlay(
     val origins: Map<String, String> = emptyMap(),
     /** Every namespace that exists on the server; null from a server too old to say. */
     val namespaces: Set<String>? = null,
+    /** Null when nothing on the server changes spawning, or it's too old to say. */
+    val world: WorldFacts? = null,
 ) {
     val fileCount: Int get() = categories.values.sumOf { it.size }
 }
@@ -227,7 +234,8 @@ object OverlayDecoder {
             val origins = LinkedHashMap<String, String>()
             root.getAsJsonObject("origins")?.entrySet()?.forEach { (id, v) -> if (v.isJsonPrimitive) origins[id] = v.asString }
             val namespaces = root.getAsJsonArray("namespaces")?.mapNotNull { if (it.isJsonPrimitive) it.asString else null }?.toSet()
-            ServerOverlay(hash, cats, mods, origins, namespaces)
+            val world = root.get("world")?.takeIf { it.isJsonObject }?.let { WorldFacts.fromJson(it.asJsonObject) }
+            ServerOverlay(hash, cats, mods, origins, namespaces, world)
         }
     } catch (_: Exception) {
         null

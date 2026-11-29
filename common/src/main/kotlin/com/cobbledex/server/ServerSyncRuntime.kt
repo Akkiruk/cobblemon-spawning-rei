@@ -24,6 +24,7 @@ object ServerSyncRuntime {
     }
 
     private var service: ServerSyncService? = null
+    private var collectNow: MinecraftServer? = null
 
     fun start(server: MinecraftServer, transport: SyncServerTransport) {
         if (!server.isDedicatedServer) return
@@ -31,7 +32,7 @@ object ServerSyncRuntime {
             val config = ServerSyncConfig.load(PlatformHelper.getConfigDir())
             val created = ServerSyncService(transport, config, PlatformHelper.getLoadedMods(), executor)
             service = created
-            collectInBackground(created, server)
+            collectNow = server
         } catch (e: Throwable) {
             service = null
             log.warn("CobbleDex sync could not start: {}", e.toString())
@@ -40,24 +41,27 @@ object ServerSyncRuntime {
 
     /** After `/reload`. Clients that already hold data keep it until they rejoin. */
     fun onReload(server: MinecraftServer) {
-        val s = service ?: return
-        collectInBackground(s, server)
+        if (service != null) collectNow = server
     }
 
     /**
      * Reading ~4900 files took 96 ms on the test server, so this is a safeguard for a much larger pack list
      * rather than a fix for a measured stall. The manager is captured here, on the server thread, and read on
      * the worker; the result is handed back through [ServerSyncService.submitSnapshot].
+     *
+     * Started from the tick after a start or reload, when every other mod has read its data again too.
      */
     private fun collectInBackground(s: ServerSyncService, server: MinecraftServer) {
         val manager = server.resourceManager
         val namespaces = ServerNamespaces.collect(server)
+        val worlds = WorldFactsCollector.worlds(server)
         executor.execute {
             try {
                 val started = System.nanoTime()
                 val files = ResourceCollector.collect(manager)
                 log.info("CobbleDex sync: read {} data files in {} ms", files.size, (System.nanoTime() - started) / 1_000_000)
-                s.submitSnapshot(files, namespaces)
+                val facts = worlds?.let { WorldFactsCollector.collect(manager, it, PlatformHelper.getConfigDir(), WorldFactsCollector.species(files)) }
+                s.submitSnapshot(files, namespaces, facts?.toJson())
             } catch (e: Throwable) {
                 log.warn("CobbleDex sync could not read the server data: {}", e.toString())
             }
@@ -75,6 +79,10 @@ object ServerSyncRuntime {
 
     fun tick() {
         val s = service ?: return
+        collectNow?.let {
+            collectNow = null
+            collectInBackground(s, it)
+        }
         try {
             s.tick()
         } catch (e: Throwable) {
@@ -88,5 +96,6 @@ object ServerSyncRuntime {
 
     fun stop() {
         service = null
+        collectNow = null
     }
 }

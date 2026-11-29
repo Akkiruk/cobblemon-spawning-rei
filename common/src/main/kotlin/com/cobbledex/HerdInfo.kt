@@ -43,9 +43,14 @@ data class HerdInfo(
             val ctx = memberSpawns.firstNotNullOfOrNull { it.herd } ?: return null
             if (ctx.members.isEmpty()) return null
             val biomes = memberSpawns.flatMap { it.biomes }.distinct()
-            val rep = memberSpawns.first().copy(biomes = biomes)
+            val where = memberSpawns.mapNotNull { it.where }.reduceOrNull { a, b -> a + b }
+            val rep = memberSpawns.first().copy(biomes = biomes, where = where)
+            // each place can have the same herd at other levels
+            val levels = memberSpawns.mapNotNull { s -> s.where?.levels()?.let { (s.pokemon to s.formAspects) to SpawnRules.range(it) } }
+                .groupBy({ it.first }, { it.second })
+                .mapValues { (_, all) -> rangeText(all.minOf { it.first }..all.maxOf { it.last }) }
             return HerdInfo(
-                members = ctx.members,
+                members = ctx.members.map { m -> levels[m.species to m.formAspects]?.let { m.copy(levelRange = it) } ?: m },
                 maxHerdSize = ctx.maxHerdSize,
                 bucket = rep.bucket,
                 conditions = rep,

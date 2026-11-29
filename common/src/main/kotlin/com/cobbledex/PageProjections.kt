@@ -93,7 +93,7 @@ object PageProjectionBuilder {
         if (!queries.shouldSurfaceSpecies(normalized)) return null
         val info = queries.getSpeciesInfo(normalized)
         val spawns = queries.getSpawnsFor(normalized)
-        val specialObtainments = queries.getObtainmentFor(normalized)
+        val specialObtainments = queries.getObtainmentFor(normalized) + listOfNotNull(notWildNote(normalized, queries))
         val fossils = queries.getFossilsFor(normalized)
         val evolutionsFrom = queries.getEvolutionsFrom(normalized)
         val evolutionsTo = queries.getEvolutionsTo(normalized)
@@ -118,6 +118,24 @@ object PageProjectionBuilder {
             riding = riding,
             forms = forms,
             materialFormDecision = queries.materialFormDecision(normalized),
+        )
+    }
+
+    /** Why there's no spawn page for it here, and what's left to do about it. */
+    private fun notWildNote(species: String, queries: CobbleDexDataQueries): ObtainmentInfo? {
+        if (!queries.notWild(species)) return null
+        val ways = buildList {
+            queries.getEvolutionsTo(species).map { it.displayFromName }.distinct().takeIf { it.isNotEmpty() }
+                ?.let { add(tr("cobbledex-rei-emi-jei.obtainment.not_wild.evolve", it.joinToString(", "))) }
+            if (queries.getFossilsFor(species).isNotEmpty()) add(tr("cobbledex-rei-emi-jei.obtainment.not_wild.fossil"))
+            if (queries.inRaids(species)) add(tr("cobbledex-rei-emi-jei.obtainment.not_wild.raid"))
+            if (queries.getObtainmentFor(species).isNotEmpty()) add(tr("cobbledex-rei-emi-jei.obtainment.not_wild.other"))
+            val evolved = queries.getEvolutionsFrom(species).map { it.toSpecies }.filter { queries.getSpawnsFor(it).isNotEmpty() }
+            if (evolved.isNotEmpty()) add(tr("cobbledex-rei-emi-jei.obtainment.not_wild.breed", evolved.distinct().joinToString(", ") { formatSpeciesName(it) }))
+        }
+        return ObtainmentInfo(
+            pokemon = species, method = "not_wild", description = tr("cobbledex-rei-emi-jei.obtainment.not_wild"),
+            notes = ways.ifEmpty { listOf(tr("cobbledex-rei-emi-jei.obtainment.not_wild.trade")) }, source = "world",
         )
     }
 

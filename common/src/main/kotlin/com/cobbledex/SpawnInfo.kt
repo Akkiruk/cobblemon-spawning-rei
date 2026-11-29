@@ -53,6 +53,8 @@ data class SpawnInfo(
     val maxHeight: Int? = null,
     /** What this particular spawn drops instead of the species' normal table. */
     val spawnDrops: List<DropEntryInfo> = emptyList(),
+    /** Set when the world's regions decide where this happens, see [SpawnRules]. [levelRange] fits it then. */
+    val where: SpawnWhere? = null,
 ) {
     val displayContext: String
         get() = when (context.lowercase()) {
@@ -108,6 +110,8 @@ data class SpawnInfo(
 data class HerdContext(
     val members: List<HerdMemberRef>,
     val maxHerdSize: Int,
+    /** The herd's own level range, which each member's level is picked out of. */
+    val levels: String? = null,
 ) {
     val hasAlpha: Boolean get() = members.any { it.isAlpha }
 

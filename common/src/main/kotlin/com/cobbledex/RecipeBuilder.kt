@@ -86,7 +86,7 @@ object RecipeBuilder {
             )
         }
         val shown = rows.take(SPAWN_INDEX_MAX_ROWS)
-        val bestBiome = SpawnDataIndex.headlineSpawnBiome(entries.map { it.spawn })?.let { formatBiomeName(it) }
+        val bestBiome = SpawnDataIndex.headlineSpawnBiome(entries.map { it.spawn })?.takeIf { entries.none { e -> e.spawn.where != null } }?.let { formatBiomeName(it) }
         return SpawnIndexRecipeData(species, shown, hiddenCount = rows.size - shown.size, bestBiome = bestBiome)
     }
 

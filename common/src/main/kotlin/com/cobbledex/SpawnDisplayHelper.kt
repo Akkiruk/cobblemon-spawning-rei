@@ -85,7 +85,7 @@ object SpawnDisplayHelper {
             "${s.isPokeSnack}|${s.isSlimeChunk}|${s.herd?.rosterKey()}|" +
             "${s.maxLureLevel}|${s.rodType}|${s.bait}|${s.minX}|${s.maxX}|${s.minZ}|${s.maxZ}|" +
             "${s.minHeight}|${s.maxHeight}|${s.spawnDrops.map { it.itemId }.sorted()}|" +
-            "${s.habitat?.habitatNameKey}:${s.habitat?.phases}"
+            "${s.habitat?.habitatNameKey}:${s.habitat?.phases}" + (s.where?.let { "|${it.hashCode()}" } ?: "")
     }
 
     private fun serializeAntiCondition(anticondition: SpawnAntiCondition?): String {
@@ -440,8 +440,11 @@ object SpawnDisplayHelper {
         // single "in a herd" row on the spawn page; the real detail lives on the Herds tab.
         val (herdEntries, plainEntries) = rawMerged.partition { it.spawn.herd != null }
         val variantMerged = if (herdEntries.isEmpty()) plainEntries else {
+            val where = herdEntries.mapNotNull { it.spawn.where }.reduceOrNull { a, b -> a + b }
+            val first = herdEntries.first().spawn
             plainEntries + MergedSpawn(
-                herdEntries.first().spawn.copy(
+                first.copy(
+                    where = where, levelRange = where?.levels() ?: first.levelRange,
                     biomes = emptyList(), structures = emptyList(), dimensions = emptyList(),
                     neededNearbyBlocks = emptyList(), neededBaseBlocks = emptyList(),
                     anticondition = null, weightMultipliers = emptyList(), timeRange = null,
@@ -464,7 +467,10 @@ object SpawnDisplayHelper {
                 weightMultipliers = reps.flatMap { it.weightMultipliers }.distinctBy { serializeWeightMultipliers(listOf(it)) },
                 minLureLevel = reps.mapNotNull { it.minLureLevel }.minOrNull(),
                 weight = reps.maxOf { it.weight },
-            )
+            ).let { rep ->
+                val where = reps.mapNotNull { it.where }.reduceOrNull { a, b -> a + b } ?: return@let rep
+                rep.copy(where = where, levelRange = where.levels() ?: rep.levelRange)
+            }
             Triple(rep, members.flatMap { it.formVariants }.distinct(), reps.mapNotNull { it.habitat }.distinctBy { it.habitatNameKey })
         }.sortedWith(
             compareBy<Triple<SpawnInfo, List<String>, List<HabitatContext>>> { bucketSortOrder(it.first.bucket) }
@@ -687,6 +693,47 @@ object SpawnDisplayHelper {
         }
     }
 
+    /** The places region by region, then whatever land has none under the biomes it needs. */
+    private fun whereLines(layout: PanelLayout, where: SpawnWhere, spawn: SpawnInfo, x: Int) {
+        val width = layout.right - x
+        for (region in where.regions.filter { it.places.isNotEmpty() }) {
+            layout.text(x, region.displayName, 0xFF88CCFF.toInt())
+            layout.line()
+            collapsedList(
+                layout, x + 6, width - 6,
+                region.places.map { (if (it.often) "\u2605 " else "") + "${it.name} (${rangeText(it.levels)})" },
+                0xFFCCA066.toInt(), visible = 4,
+                perItemTooltip = { i -> placeTooltip(region, region.places[i]) },
+            )
+        }
+        if (where.places.any { it.often }) {
+            layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.often"), width, 0xFF9999AA.toInt())
+        }
+        if (where.places.isNotEmpty() && where.places.all { it.spots }) {
+            layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.spots"), width, 0xFFCC9999.toInt())
+        }
+        val other = where.regions.filter { it.other }
+        if (other.isEmpty()) return
+        val levels = other.map { it.otherLevels }
+        layout.wrapped(x, other.joinToString(", ") { it.otherName } + "  " + levelText(rangeText(levels.minOf { it.first }..levels.maxOf { it.last })),
+            width, 0xFF88CCFF.toInt())
+        // the places' own tags say nothing out there
+        val biomes = SpawnPageModel.splitBiomes(spawn.biomes).climateOrConcrete.filterNot { it.removePrefix("#").startsWith("cobbleterrain:") }
+        collapsedList(
+            layout, x + 6, width - 6, biomes.map { formatBiomeName(it) }, 0xFFAAAAAA.toInt(), visible = 3,
+            perItemTooltip = { i -> buildSingleBiomeTooltip(biomes[i]) },
+        )
+    }
+
+    private fun placeTooltip(region: RegionWhere, place: PlaceHit): List<Component> = buildList {
+        add(Component.literal("§f" + tr("cobbledex-rei-emi-jei.spawn.where.place", place.name, region.displayName)))
+        add(Component.literal("§7" + levelText(rangeText(place.levels))))
+        if (place.often) add(Component.literal("§6" + tr("cobbledex-rei-emi-jei.spawn.where.often")))
+        if (place.spots) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.spots")))
+        if (place.late) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.late")))
+        place.sky?.let { add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.sky_$it"))) }
+    }
+
     private fun timeLine(t: SpawnPageModel.TimeLabel): String? = when (t) {
         SpawnPageModel.TimeLabel.DAY -> tr("cobbledex-rei-emi-jei.spawn.time.day")
         SpawnPageModel.TimeLabel.NIGHT -> tr("cobbledex-rei-emi-jei.spawn.time.night")
@@ -770,10 +817,10 @@ object SpawnDisplayHelper {
         val indentX = PanelLayout.INDENT_X
 
         // ---------- WHERE ----------
-        val biomeIds = split.climateOrConcrete
+        val where = spawn.where
+        val biomeIds = if (where == null) split.climateOrConcrete else emptyList()
         val extraDims = spawn.dimensions.filter { !it.contains("overworld") }
         val posLine = if (spawn.context != "grounded" && spawn.context != "fishing") spawn.displayContext else null
-        val regions = SpawnDataIndex.spawnRegionsForSpecies(spawn.pokemon)
         val spatialMults = mults.filter { it.second }
         val placement = placementLines(spawn)
         val altLine = when {
@@ -785,19 +832,20 @@ object SpawnDisplayHelper {
         val lavaLine = if (spawn.fluid?.contains("lava") == true && spawn.context != "submerged")
             tr("cobbledex-rei-emi-jei.spawn.special.in_fluid", tr("cobbledex-rei-emi-jei.fluid.lava")) else null
         val habitatList = habitats.ifEmpty { listOfNotNull(spawn.habitat) }
-        val noBiomeOrStructure = biomeIds.isEmpty() && spawn.structures.isEmpty()
+        val noBiomeOrStructure = where == null && biomeIds.isEmpty() && spawn.structures.isEmpty()
         // Whole-dimension tags: "Overworld" only earns a line when it's the only "where" there is.
         val pureOverworld = split.hasOverworld && noBiomeOrStructure && split.dimensions.isEmpty()
         val dimLabels = when {
             pureOverworld -> listOf(tr("cobbledex-rei-emi-jei.spawn.anywhere_overworld"))
             split.hasOverworld && noBiomeOrStructure && split.dimensions.isNotEmpty() ->
                 listOf(tr("cobbledex-rei-emi-jei.spawn.dim.overworld")) + split.dimensions
+            where != null -> emptyList()
             else -> split.dimensions
         }
         val whereHas = biomeIds.isNotEmpty() || spawn.structures.isNotEmpty() || dimLabels.isNotEmpty() ||
             extraDims.isNotEmpty() || posLine != null || altLine != null || lavaLine != null ||
             habitatList.isNotEmpty() || antiSplit.positiveWhere.isNotEmpty() ||
-            regions.isNotEmpty() || spawn.isPokeSnack == true || spawn.herd != null || spatialMults.isNotEmpty() ||
+            where != null || spawn.isPokeSnack == true || spawn.herd != null || spatialMults.isNotEmpty() ||
             placement.isNotEmpty()
         if (whereHas) {
             bandLabel(layout, "cobbledex-rei-emi-jei.spawn.band.where")
@@ -806,6 +854,7 @@ object SpawnDisplayHelper {
                     layout.wrapped(indentX, line, contentW, if (i == 0) 0xFFCCA066.toInt() else 0xFFAAAAAA.toInt())
                 }
             }
+            where?.let { whereLines(layout, it, spawn, indentX) }
             if (biomeIds.isNotEmpty()) {
                 // The biome with clearly better odds is pulled to the front and marked with a star;
                 // its tooltip explains why. Every biome is still listed - nothing is dropped.
@@ -850,9 +899,6 @@ object SpawnDisplayHelper {
             lavaLine?.let { layout.wrapped(indentX, it, contentW, 0xFFCC8866.toInt()) }
             altLine?.let { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
             antiSplit.positiveWhere.forEach { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
-            if (regions.isNotEmpty()) {
-                layout.wrapped(indentX, tr("cobbledex-rei-emi-jei.spawn.only_region", regions.joinToString(", ") { it.displayName }), contentW, 0xFF88CCFF.toInt())
-            }
             if (spawn.isPokeSnack == true) {
                 layout.wrapped(indentX, "\u25C6 " + tr("cobbledex-rei-emi-jei.spawn.poke_snack"), contentW, 0xFFDDAA55.toInt())
             }
@@ -2048,7 +2094,10 @@ object SpawnDisplayHelper {
         layout.wrapped(padding, tr("cobbledex-rei-emi-jei.herd.size_line", herd.maxHerdSize, bucketText), right - padding, 0xFFDDDDDD.toInt())
 
         val biomeNames = herd.conditions.biomes.map { formatBiomeName(it) }.distinct()
-        if (biomeNames.isNotEmpty()) {
+        val where = herd.conditions.where
+        if (where != null) {
+            whereLines(layout, where, herd.conditions, padding)
+        } else if (biomeNames.isNotEmpty()) {
             layout.wrappedCommas(padding, "" + biomeNames.joinToString(", "), right - padding, 0xFFCCA066.toInt())
         }
         for (c in buildConditions(herd.conditions).take(PanelLayout.MAX_VISIBLE_CONDITIONS)) {

@@ -6,6 +6,7 @@ import com.cobbledex.platform.PlatformHelper
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -14,8 +15,19 @@ object SpawnDataIndex {
 
     enum class LoadState { NOT_LOADED, PARTIAL, FULLY_LOADED }
 
+    private val dataLock = ReentrantLock()
+
     @Volatile
-    private var snapshot: CobbleDexDataSnapshot = CobbleDexDataSnapshot()
+    private var published: CobbleDexDataSnapshot = CobbleDexDataSnapshot()
+
+    /** The load in progress. Only the thread doing it sees it, everyone else keeps the last finished one. */
+    private var draft: CobbleDexDataSnapshot? = null
+
+    private var snapshot: CobbleDexDataSnapshot
+        get() = if (dataLock.isHeldByCurrentThread) draft ?: published else published
+        set(value) {
+            if (dataLock.isHeldByCurrentThread && draft != null) draft = value else published = value
+        }
 
     @Volatile
     private var cachedQueriesSnapshot: CobbleDexDataSnapshot? = null
@@ -27,11 +39,11 @@ object SpawnDataIndex {
         get() = snapshot.loadState
         private set(value) { snapshot = snapshot.copy(loadState = value) }
 
-    private val dataLock = ReentrantLock()
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "CobbleDex-DataLoad").apply { isDaemon = true }
     }
     private var loadFuture: Future<*>? = null
+    private val loadAgain = AtomicBoolean()
 
     var spawnsBySpecies: Map<String, List<SpawnInfo>>
         get() = snapshot.spawnsBySpecies
@@ -89,10 +101,6 @@ object SpawnDataIndex {
         get() = snapshot.allHerds
         private set(value) { snapshot = snapshot.copy(allHerds = value) }
 
-    var spawnRegionsBySpecies: Map<String, List<SpawnRegionInfo>>
-        get() = snapshot.spawnRegionsBySpecies
-        private set(value) { snapshot = snapshot.copy(spawnRegionsBySpecies = value) }
-
     var allSpeciesNames: List<String>
         get() = snapshot.allSpeciesNames
         private set(value) { snapshot = snapshot.copy(allSpeciesNames = value) }
@@ -128,9 +136,6 @@ object SpawnDataIndex {
     fun isFullyLoaded(): Boolean = loadState == LoadState.FULLY_LOADED
 
     fun hasData(): Boolean = allSpeciesNames.isNotEmpty()
-
-    fun spawnRegionsForSpecies(speciesId: String): List<SpawnRegionInfo> =
-        spawnRegionsBySpecies[SpeciesNameNormalizer.normalize(speciesId)].orEmpty()
 
     fun currentSnapshot(): CobbleDexDataSnapshot = snapshot
 
@@ -179,7 +184,11 @@ object SpawnDataIndex {
 
     private fun loadAllAsync() {
         val prev = loadFuture
-        if (prev != null && !prev.isDone) return
+        if (prev != null && !prev.isDone) {
+            // whatever asked for this came too late for the load that's running
+            loadAgain.set(true)
+            return
+        }
         loadFuture = executor.submit {
             dataLock.lock()
             try {
@@ -189,10 +198,12 @@ object SpawnDataIndex {
             } finally {
                 dataLock.unlock()
             }
+            if (loadAgain.getAndSet(false)) executor.submit { loadAll() }
         }
     }
 
     private fun cancelPendingLoad() {
+        loadAgain.set(false)
         loadFuture?.cancel(true)
         loadFuture = null
     }
@@ -220,6 +231,15 @@ object SpawnDataIndex {
      * filled on its own.
      */
     private fun doLoad() {
+        draft = published
+        try {
+            load()
+        } finally {
+            draft = null
+        }
+    }
+
+    private fun load() {
         DebugLog.reset()
         PokemonItemCache.reset()
 
@@ -233,14 +253,14 @@ object SpawnDataIndex {
         loadSpawns()
         loadSpeciesInfo(speciesCount)
         loadEvolutions(speciesCount)
-        loadObtainment()
         loadFossils()
+        loadObtainment()
         loadRiding()
         loadTms()
         loadMarks()
         routeFormData()
+        applyWorldRules()
         deriveHerds()
-        loadSpawnRegions()
 
         rebuildDerivedData()
 
@@ -253,6 +273,7 @@ object SpawnDataIndex {
             LoadState.PARTIAL
         }
         dataVersion++
+        draft?.let { published = it }
 
         // This load's data is current as of right now - tell CobblemonDataSignal so its very next
         // per-second sample compares against *this*, not against NO_SAMPLE. Without this, the first
@@ -353,10 +374,6 @@ object SpawnDataIndex {
         return out
     }
 
-    /**
-     * Groups the per-member herd [SpawnInfo]s (1.8.0+) back into one [HerdInfo] per roster, merging
-     * the biome-variant copies. Empty on pre-1.8.0 Cobblemon.
-     */
     /** Everything loaded under a base species that really belongs to one of its forms. See [FormRouter]. */
     private fun routeFormData() {
         val forms = FormRouter.formsByBase(speciesInfo)
@@ -368,6 +385,23 @@ object SpawnDataIndex {
         fossilsBySpecies = FormRouter.route(fossilsBySpecies, forms) { it.extraTags }
     }
 
+    /** Cuts the spawns down to what the world's regions really allow. Does nothing in a world without any. */
+    private fun applyWorldRules() {
+        val facts = WorldView.facts()
+        val result = facts?.let { WorldView.rules(it, evolutionsBySpecies) }?.apply(spawnsBySpecies)
+        snapshot = snapshot.copy(notWild = result?.gone.orEmpty(), raidSpecies = facts?.raids.orEmpty())
+        if (facts == null || result == null) return
+        spawnsBySpecies = result.spawns
+        DebugLog.info(
+            "Region spawn rules: ${facts.regions.size} regions (${facts.regions.count { it.roster != null }} filtered), " +
+                "${facts.places.size} place biomes, ${result.gone.size} species not wild here"
+        )
+    }
+
+    /**
+     * Groups the per-member herd [SpawnInfo]s (1.8.0+) back into one [HerdInfo] per roster, merging
+     * the biome-variant copies. Empty on pre-1.8.0 Cobblemon.
+     */
     private fun deriveHerds() {
         val byRoster = LinkedHashMap<String, MutableList<SpawnInfo>>()
         for (infos in spawnsBySpecies.values) {
@@ -418,7 +452,7 @@ object SpawnDataIndex {
      */
     private fun loadSpeciesInfo(speciesCount: Int) {
         if (speciesCount <= 0) {
-            DebugLog.warn("Cobblemon has no species yet - species info deferred")
+            DebugLog.info("Cobblemon has no species yet - species info deferred")
             speciesInfo = emptyMap()
             speciesInfoSourceTier = DataSourceTier.UNAVAILABLE
             return
@@ -502,11 +536,11 @@ object SpawnDataIndex {
         }
     }
 
-    /** Adds each edge of [extra] that [into] doesn't already have (same source aspects and target). */
     /** What the file-based layer is called: the server's own files when a companion supplied them, else this client's. */
     private fun fileDataTier(): DataSourceTier =
         if (ServerDataView.isActive()) DataSourceTier.SERVER_DATA else DataSourceTier.LOCAL_FILES
 
+    /** Adds each edge of [extra] that [into] doesn't already have (same source aspects and target). */
     private fun mergeMissingEdges(
         into: MutableMap<String, MutableList<EvolutionInfo>>,
         extra: Map<String, List<EvolutionInfo>>,
@@ -535,9 +569,9 @@ object SpawnDataIndex {
     /** Special obtainment methods, defined by addon mods and datapacks - never a Cobblemon concept. */
     private fun loadObtainment() {
         try {
-            obtainmentBySpecies = normalizeMapKeys(
-                ObtainmentDataLoader.loadFromAllSources(SpawnDataLoader.getModRootPaths())
-            )
+            val own = ObtainmentDataLoader.loadFromAllSources(SpawnDataLoader.getModRootPaths())
+            val found = WorldView.facts()?.let { ObtainmentDataLoader.fromPlaces(it, own, fossilsBySpecies) }.orEmpty()
+            obtainmentBySpecies = normalizeMapKeys(own.mapValues { (species, infos) -> infos + found[species].orEmpty() } + (found - own.keys))
             obtainmentSourceTier = if (obtainmentBySpecies.isEmpty()) DataSourceTier.UNAVAILABLE
                 else DataSourcePolicy.preferredSource(obtainmentBySpecies.values.flatten().map { it.source })
         } catch (e: Exception) {
@@ -618,16 +652,6 @@ object SpawnDataIndex {
         }
     }
 
-    /** Optional CobbleRegions region names - that mod exposes them to the client itself. */
-    private fun loadSpawnRegions() {
-        spawnRegionsBySpecies = try {
-            CobbleRegionsIntegration.regionsBySpecies(spawnsBySpecies.values.flatten().map { it.pokemon }.toSet())
-        } catch (e: Exception) {
-            DebugLog.warn("Spawn region lookup failed: ${e.message}")
-            emptyMap()
-        }
-    }
-
     /**
      * Mark data stale on disconnect. The local-file layer is preserved (it is per-client and
      * doesn't change with the session); everything read out of Cobblemon's registries is dropped,
@@ -637,10 +661,9 @@ object SpawnDataIndex {
         cancelPendingLoad()
         PokemonItemCache.reset()
         RecipeViewerReloader.reset()
-        jobRules = emptyList()
-        spawnRegionsBySpecies = emptyMap()
 
         dataLock.withLock {
+            jobRules = emptyList()
             loadState = LoadState.NOT_LOADED
         }
         DebugLog.info("Marked data stale on disconnect (${allSpeciesNames.size} species cached)")

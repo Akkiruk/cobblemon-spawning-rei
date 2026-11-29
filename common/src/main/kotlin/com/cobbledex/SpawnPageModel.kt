@@ -253,6 +253,8 @@ object SpawnPageModel {
 
     /** Stable "which place" key (no `+N` count), for merging near-identical spawns into one page. */
     fun locatorKeyFor(s: SpawnInfo): String {
+        // the page goes place by place then, whatever biomes each entry names
+        if (s.where != null) return "w:" + s.structures.sorted().joinToString(",")
         if (s.structures.isNotEmpty()) return "s:" + s.structures.sorted().joinToString(",")
         val split = splitBiomes(s.biomes)
         val cc = split.climateOrConcrete
@@ -290,6 +292,12 @@ object SpawnPageModel {
         spawn.structures.firstOrNull()?.let { s ->
             val extra = if (spawn.structures.size > 1) " +${spawn.structures.size - 1}" else ""
             return formatStructureName(s) + extra
+        }
+        spawn.where?.let { where ->
+            val first = where.regions.firstOrNull { it.places.isNotEmpty() } ?: where.regions.first()
+            val place = first.places.firstOrNull() ?: return where.regions.joinToString(", ") { it.displayName }
+            val more = where.places.size - 1
+            return tr("cobbledex-rei-emi-jei.spawn.where.place", place.name, first.displayName) + if (more > 0) " +$more" else ""
         }
         val split = splitBiomes(spawn.biomes)
         val concrete = split.climateOrConcrete.filter { classifyBiome(it) == BiomeClass.CONCRETE }

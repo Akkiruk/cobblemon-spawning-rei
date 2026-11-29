@@ -6,6 +6,7 @@ data class ObtainmentInfo(
     val method: String,
     val description: String,
     val descriptionKey: String? = null,
+    val descriptionArgs: List<String> = emptyList(),
     val items: List<String> = emptyList(),
     val block: String? = null,
     val structure: String? = null,
@@ -24,12 +25,15 @@ data class ObtainmentInfo(
             "quest" -> tr("cobbledex-rei-emi-jei.obtainment.method.quest")
             "npc" -> tr("cobbledex-rei-emi-jei.obtainment.method.npc")
             "raid" -> tr("cobbledex-rei-emi-jei.obtainment.method.raid")
+            "puzzle" -> tr("cobbledex-rei-emi-jei.obtainment.method.puzzle")
+            "spot" -> tr("cobbledex-rei-emi-jei.obtainment.method.spot")
+            "not_wild" -> tr("cobbledex-rei-emi-jei.obtainment.method.not_wild")
             "gift" -> tr("cobbledex-rei-emi-jei.obtainment.method.gift")
             else -> tr("cobbledex-rei-emi-jei.obtainment.method.other", titleCase(method))
         }
 
     val displayDescription: String
-        get() = descriptionKey?.let { tr(it) } ?: description.ifBlank { displayMethodName }
+        get() = descriptionKey?.let { tr(it, *descriptionArgs.toTypedArray()) } ?: description.ifBlank { displayMethodName }
 
     val displayNotes: List<String>
         get() = if (noteKeys.isNotEmpty()) noteKeys.map { tr(it) } else notes

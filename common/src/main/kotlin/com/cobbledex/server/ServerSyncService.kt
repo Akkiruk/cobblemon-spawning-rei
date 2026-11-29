@@ -9,6 +9,7 @@ import com.cobbledex.sync.SyncProtocol
 import com.cobbledex.sync.SyncRequestBody
 import com.cobbledex.sync.SyncRequestPayload
 import com.cobbledex.sync.SyncServerTransport
+import com.google.gson.JsonObject
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -45,12 +46,13 @@ class ServerSyncService(
     private var snapshot: List<SourceFile> = emptyList()
 
     private var namespaces: Set<String> = emptySet()
+    private var world: JsonObject? = null
 
     /** Bumped with every new snapshot, so a payload built from an older one is never cached. */
     private var generation = 0
 
     /** A snapshot collected on another thread, applied on the next tick so server state stays single-threaded. */
-    private val pendingSnapshot = AtomicReference<Pair<List<SourceFile>, Set<String>>?>(null)
+    private val pendingSnapshot = AtomicReference<Triple<List<SourceFile>, Set<String>, JsonObject?>?>(null)
 
     private val cache = object : LinkedHashMap<String, BuiltPayload>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BuiltPayload>) = size > MAX_CACHED_VARIANTS
@@ -71,21 +73,20 @@ class ServerSyncService(
         private set
 
     /** Replaces the data the server offers. Running transfers finish with the data they started with. */
-    fun setSnapshot(files: List<SourceFile>, namespaces: Set<String> = emptySet()) {
+    fun setSnapshot(files: List<SourceFile>, namespaces: Set<String> = emptySet(), world: JsonObject? = null) {
         snapshot = files
         this.namespaces = namespaces
+        this.world = world
         generation++
         cache.clear()
         log.info("CobbleDex sync: {} data files ready to offer", files.size)
-        run {
-            val byPack = files.groupingBy { it.packId }.eachCount().entries.sortedByDescending { it.value }
-            log.info("CobbleDex sync: files per source pack: {}", byPack.take(10).joinToString { "${it.key.takeLast(40)}=${it.value}" })
-        }
+        val byPack = files.groupingBy { it.packId }.eachCount().entries.sortedByDescending { it.value }
+        log.info("CobbleDex sync: files per source pack: {}", byPack.take(10).joinToString { "${it.key.takeLast(40)}=${it.value}" })
     }
 
     /** Safe from any thread. */
-    fun submitSnapshot(files: List<SourceFile>, namespaces: Set<String> = emptySet()) {
-        pendingSnapshot.set(files to namespaces)
+    fun submitSnapshot(files: List<SourceFile>, namespaces: Set<String> = emptySet(), world: JsonObject? = null) {
+        pendingSnapshot.set(Triple(files, namespaces, world))
     }
 
     fun handleRequest(player: UUID, name: String, request: SyncRequestPayload) {
@@ -138,6 +139,7 @@ class ServerSyncService(
         building[key] = mutableListOf(waiting)
         val files = snapshot
         val knownNamespaces = namespaces
+        val facts = world
         val builtFrom = generation
         buildExecutor.execute {
             val built = try {
@@ -150,6 +152,7 @@ class ServerSyncService(
                     skippedMods = skipMods,
                     origin = { f -> PackNames.display(f.packId, serverMods.keys) },
                     namespaces = knownNamespaces,
+                    world = facts,
                 )
             } catch (e: Throwable) {
                 log.warn("CobbleDex sync: building the payload failed: {}", e.toString())
@@ -165,7 +168,7 @@ class ServerSyncService(
             val cutoff = clock() - REMEMBER_TRANSFERS_MS
             lastTransfer.values.removeIf { it < cutoff }
         }
-        pendingSnapshot.getAndSet(null)?.let { (files, namespaces) -> setSnapshot(files, namespaces) }
+        pendingSnapshot.getAndSet(null)?.let { (files, namespaces, world) -> setSnapshot(files, namespaces, world) }
         while (true) {
             val done = finished.poll() ?: break
             val waiters = building.remove(done.key).orEmpty()
@@ -256,25 +259,25 @@ class ServerSyncService(
     }
 
     /**
-     * The installed mod a resource pack stands for, or null for a datapack. Fabric names a mod's pack with its bare
-     * mod id (`cobblemon`) and NeoForge as `mod/<id>`; datapacks always carry a prefix (`file/...`, `openloader/...`),
-     * so an id that is exactly an installed mod's cannot be a datapack.
-     */
-    /**
      * Cobblemon's mod gate on a spawn pool file. Decided here because only the server knows its mods,
      * and a file that doesn't apply is one the client shouldn't list.
      */
-    private fun poolApplies(json: com.google.gson.JsonObject): Boolean {
+    private fun poolApplies(json: JsonObject): Boolean {
         fun ids(key: String) = json.getAsJsonArray(key)?.mapNotNull { if (it.isJsonPrimitive) it.asString else null }.orEmpty()
         return ids("neededInstalledMods").all { it in serverMods } && ids("neededUninstalledMods").none { it in serverMods }
     }
 
+    /**
+     * The installed mod a resource pack stands for, or null for a datapack. Fabric names a mod's pack with its bare
+     * mod id (`cobblemon`) and NeoForge as `mod/<id>`; datapacks always carry a prefix (`file/...`, `openloader/...`),
+     * so an id that is exactly an installed mod's cannot be a datapack.
+     */
     private fun packMod(packId: String): String? {
         val id = packId.removePrefix("mod/")
         return if (id in serverMods) id else null
     }
 
-    private fun speciesNameOf(json: com.google.gson.JsonObject): String? {
+    private fun speciesNameOf(json: JsonObject): String? {
         val e = json.get("name") ?: json.get("target") ?: return null
         return if (e.isJsonPrimitive) e.asString else null
     }

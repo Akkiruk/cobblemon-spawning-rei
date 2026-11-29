@@ -50,7 +50,7 @@ object HerdSpawnReader {
                 )
             }
             .sortedWith(compareByDescending<HerdMemberRef> { it.role == HerdRole.LEADER }.thenByDescending { it.weight })
-        val herdContext = HerdContext(memberRefs, maxHerdSize)
+        val herdContext = HerdContext(memberRefs, maxHerdSize, base.levelRange)
 
         return members.map { member ->
             member.species to base.copy(

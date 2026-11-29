@@ -2,6 +2,7 @@ package com.cobbledex
 
 import com.cobbledex.sync.ServerOverlay
 import com.cobbledex.sync.SyncProtocol
+import com.cobbledex.sync.WorldFacts
 import com.google.gson.JsonObject
 
 /**
@@ -33,6 +34,8 @@ object ServerDataView {
 
     /** What exists on the server, by namespace. Null with no view, or from a server too old to say. */
     fun namespaces(): Set<String>? = overlay?.namespaces
+
+    fun world(): WorldFacts? = overlay?.world
 
     /** What a mod gate on one of this client's own files should be checked against; null means this client's mods. */
     fun installed(): Set<String>? {

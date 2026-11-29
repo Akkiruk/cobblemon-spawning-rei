@@ -387,6 +387,10 @@ object SpreadsheetExporter {
         return SheetData("Species Overview", rows, icons)
     }
 
+    private fun whereCell(where: SpawnWhere): String =
+        where.regions.flatMap { r -> r.places.map { "${it.name}, ${r.displayName} (${rangeText(it.levels)})" } + listOfNotNull(r.otherName.takeIf { _ -> r.other }) }
+            .joinToString("; ")
+
     private fun buildSpawnData(index: SpawnDataIndex): SheetData? {
         val spawns = index.spawnsBySpecies
         if (spawns.isEmpty()) return null
@@ -434,7 +438,7 @@ object SpreadsheetExporter {
                     spawn.weight.toString(),
                     spawn.levelRange,
                     titleCase(spawn.context),
-                    spawn.biomes.joinToString("; ") { formatBiomeName(it) },
+                    spawn.where?.let(::whereCell) ?: spawn.biomes.joinToString("; ") { formatBiomeName(it) },
                     spawn.timeRange?.let { formatSpawnTime(it) } ?: "Any",
                     weatherText.ifEmpty { "Any" },
                     spawn.dimensions.joinToString("; ") { SpawnDisplayHelper.formatDimension(it) },
@@ -734,7 +738,7 @@ object SpreadsheetExporter {
                 if (herd.hasAlpha) "Yes" else "No",
                 titleCase(herd.bucket),
                 c.levelRange,
-                c.biomes.joinToString("; ") { formatBiomeName(it) },
+                c.where?.let(::whereCell) ?: c.biomes.joinToString("; ") { formatBiomeName(it) },
                 c.timeRange?.let { formatTimeRange(it) } ?: "Any",
                 weatherText(c)
             ))

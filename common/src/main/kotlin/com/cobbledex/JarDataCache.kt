@@ -1,5 +1,7 @@
 package com.cobbledex
 
+import com.cobbledex.sync.TerrainFiles
+import com.cobbledex.sync.WorldFacts
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -48,6 +50,9 @@ object JarDataCache {
     private var cachedSpeciesProvenance: Map<String, String> = emptyMap()
     @Volatile
     private var cachedMegaStones: Map<Pair<String, String>, String> = emptyMap()
+
+    @Volatile
+    private var cachedTerrain: WorldFacts? = null
 
     /** Raw move data parsed from species JSON in mod JARs. */
     data class JarMoveData(
@@ -149,6 +154,8 @@ object JarDataCache {
     /** (normalized species, aspect e.g. "mega_x") -> the item id that lets it Mega Evolve. See [parseMegaStonesFromJars]. */
     fun getCachedMegaStones(): Map<Pair<String, String>, String> = cachedMegaStones
 
+    fun localTerrain(): WorldFacts? = cachedTerrain
+
     /**
      * Wait for the cache to finish initializing (up to timeout).
      * Returns true if cache is ready, false if timed out.
@@ -241,6 +248,7 @@ object JarDataCache {
         val fossils = parseFossilsFromJars(modRoots)
         val typeChart = parseTypeChartOverridesFromJars(modRoots)
         val megaStones = parseMegaStonesFromJars(modRoots)
+        val terrain = allRoots.firstOrNull { it.id == TerrainFiles.NAMESPACE }?.let { readTerrain(it.path) }
 
         cachedSpawns = spawns
         cachedHabitatSpawns = habitat
@@ -255,6 +263,7 @@ object JarDataCache {
         cachedFossils = fossils
         cachedTypeChartOverrides = typeChart
         cachedMegaStones = megaStones
+        cachedTerrain = terrain
 
         val elapsed = System.currentTimeMillis() - startTime
         DebugLog.info("JarDataCache: ready in ${elapsed}ms - " +
@@ -347,6 +356,37 @@ object JarDataCache {
 
     // ==================== Spawn Parsing ====================
 
+    /** This client's own copy of CobbleTerrain, for a server that can't say what it does. */
+    private fun readTerrain(root: Path): WorldFacts? = try {
+        val data = root.resolve("data")
+        val base = data.resolve(TerrainFiles.NAMESPACE)
+        val files = Files.walk(base.resolve(TerrainFiles.ROOT)).use { walk ->
+            walk.filter { it.toString().endsWith(".json") }.toList()
+        }.associate { base.relativize(it).joinToString("/") to Files.readString(it) }
+        val terrain = TerrainFiles(files)
+        fun file(id: String, folder: String, ext: String) =
+            data.resolve(id.substringBefore(':')).resolve("$folder/${id.substringAfter(':')}.$ext")
+        val finds = terrain.finds(
+            exists = { Files.exists(file(it, "worldgen/structure", "json")) },
+            structure = { id -> file(id, "structure", "nbt").takeIf { Files.exists(it) }?.let(Files::readAllBytes) },
+            rewards = { id ->
+                val dir = data.resolve(id.substringBefore(':')).resolve("loot_table/reward/${id.substringAfter(':')}")
+                if (!Files.isDirectory(dir)) emptyList() else Files.list(dir).use { list -> list.toList() }.map(Files::readString)
+            },
+        )
+        WorldFacts(places = terrain.places(), finds = finds)
+    } catch (e: Exception) {
+        DebugLog.warn("JarDataCache: could not read CobbleTerrain's places: ${e.message}")
+        null
+    }
+
+    /**
+     * A datapack file takes the place of a mod's with the same id. Only kept to where the regions need the
+     * spawn list to be exact.
+     */
+    private fun packsReplaceFiles(): Boolean =
+        ServerDataView.world() != null || knownModRoots.any { it.id == "cobbleregions" || it.id == "cobbleterrain" }
+
     private fun parseSpawnsFromJars(modRoots: List<Path>, presets: Map<String, JsonObject>): Map<String, List<SpawnInfo>> {
         val result = mutableMapOf<String, MutableList<SpawnInfo>>()
         var fileCount = 0
@@ -376,6 +416,9 @@ object JarDataCache {
         val fromServer = ServerDataView.mirrors("spawn_pool_world")
 
         val sources = mutableListOf<Pair<Path, String>>() // (dataDir, namespace)
+        val packSources = mutableListOf<Pair<Path, String>>()
+        val replaced = HashSet<String>()
+        fun fileId(spawnDir: Path, ns: String, file: Path) = "$ns:spawn_pool_world/" + spawnDir.relativize(file).joinToString("/")
 
         // Collect from mod JARs
         for (root in modRoots) {
@@ -395,6 +438,7 @@ object JarDataCache {
 
         if (fromServer) {
             val gated = ServerDataView.namespaces() != null
+            replaced += ServerDataView.files("spawn_pool_world").keys
             ServerDataView.files("spawn_pool_world").values.forEach { ingestPool(it, gatedByServer = gated) }
         } else {
             // Collect from local datapacks (directories)
@@ -409,7 +453,7 @@ object JarDataCache {
                                 namespaces.filter { Files.isDirectory(it) }.forEach { ns ->
                                     val spawnDir = ns.resolve("spawn_pool_world")
                                     if (Files.exists(spawnDir) && Files.isDirectory(spawnDir)) {
-                                        sources.add(spawnDir to ns.fileName.toString())
+                                        packSources.add(spawnDir to ns.fileName.toString())
                                     }
                                 }
                             }
@@ -422,15 +466,28 @@ object JarDataCache {
             try {
                 val datapacksDir = gameDir().resolve("datapacks")
                 if (Files.exists(datapacksDir) && Files.isDirectory(datapacksDir)) {
-                    scanZipDatapacks(datapacksDir, "spawn_pool_world") { _, _, _, json -> ingestPool(json) }
+                    scanZipDatapacks(datapacksDir, "spawn_pool_world") { _, ns, entry, json ->
+                        replaced += "$ns:" + entry.substringAfter("data/$ns/")
+                        ingestPool(json)
+                    }
                 }
             } catch (_: Exception) {}
         }
 
-        for ((spawnDir, _) in sources) {
+        if (packsReplaceFiles()) {
+            for ((spawnDir, ns) in packSources) {
+                runCatching { Files.walk(spawnDir, 10).use { files -> files.forEach { replaced += fileId(spawnDir, ns, it) } } }
+            }
+        } else {
+            replaced.clear()
+        }
+
+        for ((spawnDir, ns) in sources + packSources) {
+            val fromMod = (spawnDir to ns) !in packSources
             try {
                 Files.walk(spawnDir, 10).use { files ->
                     files.filter { it.toString().endsWith(".json") && Files.isRegularFile(it) }.forEach { file ->
+                        if (fromMod && fileId(spawnDir, ns, file) in replaced) return@forEach
                         try {
                             val obj = InputStreamReader(Files.newInputStream(file), Charsets.UTF_8).use { reader ->
                                 JsonParser.parseReader(reader).asJsonObject
