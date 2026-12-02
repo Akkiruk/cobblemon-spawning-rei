@@ -2,6 +2,12 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.4] - 2026-12-01
+
+### Search
+- You can search by place. Type a region or a place name in REI, EMI or JEI, like "forest" or a modded region's name, and you get the Pokémon that spawn there. Gifts and trades count too.
+- JEI only gets the first few places per Pokémon, since every extra search word ends up as another line on its hover tooltip.
+
 ## [2.33.3] - 2026-12-01
 
 ### Spawns
