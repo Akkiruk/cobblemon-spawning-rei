@@ -263,15 +263,17 @@ object SpawnDex : DexCategory {
     override val icon: Item = Items.GRASS_BLOCK
     override fun isEnabled(config: CobbleDexConfig) = true
 
-    override fun buildAllRecipes(): List<RecipeHandle> =
-        SpawnDataIndex.spawnsBySpecies.keys.flatMap { buildRecipesFor(it) }
+    override fun buildAllRecipes(): List<RecipeHandle> {
+        val withSpecials = SpawnDataIndex.obtainmentBySpecies.filterValues { list -> list.any { it.kind != null } }.keys
+        return (SpawnDataIndex.spawnsBySpecies.keys + withSpecials).flatMap { buildRecipesFor(it) }
+    }
 
     override fun buildRecipesFor(species: String): List<RecipeHandle> {
         if (!SpawnDataIndex.shouldSurfaceSpecies(species)) return emptyList()
         val spawns = SpawnDataIndex.getSpawnsFor(species)
-        if (spawns.isEmpty()) return emptyList()
+        if (spawns.isEmpty() && RecipeBuilder.spawnSpecials(species).isEmpty()) return emptyList()
         val pages = RecipeBuilder.buildSpawnPages(species, spawns)
-        return pages.where.map(::whereHandle) + pages.ways.map(::toHandle)
+        return pages.where.map(::whereHandle) + pages.ways.map(::toHandle) + listOfNotNull(pages.special?.let(::specialHandle))
     }
 
     private fun toHandle(d: SpawnRecipeData): RecipeHandle {
@@ -306,6 +308,19 @@ object SpawnDex : DexCategory {
         _slots = { RecipeHandle.Slots(pokemon = listOf(pokemonInput(d.speciesName))) },
         sizeHint = d.sections.sumOf { s -> s.rows.sumOf { 24 + it.place.name.length } },
     )
+
+    private fun specialHandle(d: SpawnSpecialRecipeData): RecipeHandle {
+        var result: SpawnLayout.SpawnLayoutResult? = null
+        fun res() = result ?: SpawnPageBuilder.buildSpecial(d).also { result = it }
+        return RecipeHandle(
+            recipeIdPath = "spawn/${sanitizePath(d.speciesName)}/special",
+            inputSpecies = emptyList(),
+            outputSpecies = listOf(d.speciesName),
+            layoutFactory = { res().layout },
+            _slots = { RecipeHandle.Slots(pokemon = listOf(pokemonInput(d.speciesName)), items = res().itemSlots) },
+            sizeHint = d.sources.sumOf { 40 + it.description.length + it.items.size * 20 },
+        )
+    }
 }
 
 // ----- Evolution -----

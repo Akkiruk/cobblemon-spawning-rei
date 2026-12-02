@@ -13,7 +13,12 @@ data class ObtainmentInfo(
     val dimension: String? = null,
     val notes: List<String> = emptyList(),
     val noteKeys: List<String> = emptyList(),
-    val source: String = "datapack"
+    val source: String = "datapack",
+    /** gift / trade / event / static. Set means it also shows on the spawn pages, not just Obtainment. */
+    val kind: String? = null,
+    /** Biome id or #tag where it happens. */
+    val biome: String? = null,
+    val level: String? = null,
 ) {
     val displayMethodName: String
         get() = when (method.lowercase()) {
@@ -29,14 +34,17 @@ data class ObtainmentInfo(
             "spot" -> tr("cobbledex-rei-emi-jei.obtainment.method.spot")
             "not_wild" -> tr("cobbledex-rei-emi-jei.obtainment.method.not_wild")
             "gift" -> tr("cobbledex-rei-emi-jei.obtainment.method.gift")
+            "trade" -> tr("cobbledex-rei-emi-jei.obtainment.method.trade")
+            "static" -> tr("cobbledex-rei-emi-jei.obtainment.method.static")
             else -> tr("cobbledex-rei-emi-jei.obtainment.method.other", titleCase(method))
         }
 
     val displayDescription: String
-        get() = descriptionKey?.let { tr(it, *descriptionArgs.toTypedArray()) } ?: description.ifBlank { displayMethodName }
+        get() = descriptionKey?.let { tr(it, *descriptionArgs.toTypedArray()) } ?: tr(description).ifBlank { displayMethodName }
 
+    // Datapacks may write either plain text or a lang key here; tr() hands plain text back unchanged.
     val displayNotes: List<String>
-        get() = if (noteKeys.isNotEmpty()) noteKeys.map { tr(it) } else notes
+        get() = if (noteKeys.isNotEmpty()) noteKeys.map { tr(it) } else notes.map { tr(it) }
 
     val displayItems: List<String>
         get() = items.map { SpawnDisplayHelper.resolveItemName(it) }

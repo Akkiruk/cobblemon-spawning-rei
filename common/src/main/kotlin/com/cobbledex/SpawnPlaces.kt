@@ -37,10 +37,11 @@ object SpawnPlaces {
         val notes: List<String> = emptyList(),
     )
 
-    /** One way to meet the species at one place. */
+    /** One way to meet the species at one place: a natural spawn or a special source. */
     data class Visit(
         val way: Int,
         val bucket: String?,
+        val special: String?,
         val weight: Float,
         val levels: String?,
         val hints: List<String>,
@@ -49,6 +50,7 @@ object SpawnPlaces {
     data class Row(val place: Place, val visits: List<Visit>, val best: Boolean = false) {
         val ways: List<Int> get() = visits.map { it.way }.distinct().sorted()
         val levels: String? get() = mergeLevels(visits.mapNotNull { it.levels })
+        val special: String? get() = visits.firstNotNullOfOrNull { it.special }
         val bucket: String? get() = visits.filter { it.bucket != null }.minByOrNull { SpawnWays.bucketSortOrder(it.bucket!!) }?.bucket
 
         /** Hints every visit here shares; anything that differs between them is left to the tooltip. */
@@ -56,7 +58,8 @@ object SpawnPlaces {
             get() = visits.first().hints.filter { h -> visits.all { h in it.hints } }
 
         val rank: Double
-            get() = (bucket?.let { SpawnWays.bucketSortOrder(it) } ?: 99) - (visits.maxOf { it.weight } / 10_000.0)
+            get() = if (special != null) -1.0
+            else (bucket?.let { SpawnWays.bucketSortOrder(it) } ?: 99) - (visits.maxOf { it.weight } / 10_000.0)
     }
 
     data class Section(val heading: String, val rows: List<Row>)
@@ -113,8 +116,17 @@ object SpawnPlaces {
             )
             Place("p:${r.id}/${p.name}", r.displayName, p.name, Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
         } + listOfNotNull(
-            if (r.other) Place("o:${r.id}", r.displayName, r.otherName, Kind.REGION, "", levels = rangeText(r.otherLevels)) else null
+            if (r.other) Place("x:${r.id}", r.displayName, r.otherName, Kind.REGION, "", levels = rangeText(r.otherLevels)) else null
         )
+    }
+
+    /** Where a special source happens, or a plain "other ways" place named after it when it doesn't say. */
+    fun placesFor(source: ObtainmentInfo, lookup: Lookup): List<Place> {
+        source.biome?.let { return placesFor(it, lookup) }
+        source.structure?.let { return listOf(structurePlace(it, lookup)) }
+        source.dimension?.let { return listOf(dimensionPlace(SpawnDisplayHelper.formatDimension(it), it)) }
+        val name = source.displayDescription
+        return listOf(Place("o:$name", tr("cobbledex-rei-emi-jei.spawn.where.other"), name, Kind.OTHER, ""))
     }
 
     private fun hasFolder(id: String) = '/' in id.substringAfter(':')
@@ -174,11 +186,19 @@ object SpawnPlaces {
         if (s.isSlimeChunk == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.slime"))
     }
 
+    fun specialLabel(kind: String): String {
+        val key = "cobbledex-rei-emi-jei.spawn.special.${kind.lowercase()}"
+        return translated(key) ?: titleCase(kind)
+    }
+
     /**
      * The where-page for a species: one row per place, grouped by region, best odds first.
+     * [specialWay] is the page number of the special-sources page, if there is one.
      */
     fun sections(
         ways: List<SpawnWays.SortedSpawnEntry>,
+        specials: List<ObtainmentInfo>,
+        specialWay: Int?,
         lookup: Lookup,
         bestToken: String? = null,
     ): List<Section> {
@@ -190,8 +210,15 @@ object SpawnPlaces {
             for (s in way.sources.ifEmpty { listOf(way.spawn) }) {
                 val hints = hintsFor(s)
                 for (place in placesFor(s, lookup)) {
-                    add(place, Visit(way.overallIndex, s.bucket, s.weight, place.levels ?: s.levelRange.ifBlank { null }, hints + place.notes))
+                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight, place.levels ?: s.levelRange.ifBlank { null }, hints + place.notes))
                 }
+            }
+        }
+        if (specialWay != null) {
+            for (o in specials) {
+                val kind = o.kind ?: continue
+                val visit = Visit(specialWay, null, kind, 0f, o.level, emptyList())
+                for (place in placesFor(o, lookup)) add(place, visit)
             }
         }
 

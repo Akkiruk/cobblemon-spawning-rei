@@ -43,7 +43,7 @@ object ClientPlaces : SpawnPlaces.Lookup {
     override fun modName(namespace: String): String? = PlatformHelper.getModName(namespace)
 }
 
-/** The spawn category's pages: where to find it, then one page per way. */
+/** The spawn category's pages: where to find it, one page per way, and special encounters. */
 object SpawnLayout {
     data class SpawnLayoutResult(
         val layout: PanelLayout,
@@ -53,6 +53,7 @@ object SpawnLayout {
 
     private const val PLACE_COLOR = 0xFFCCA066.toInt()
     private const val REGION_COLOR = 0xFF88CCFF.toInt()
+    private const val SPECIAL_COLOR = 0xFF66DDCC.toInt()
     private const val HINT_COLOR = 0xFFAAAAAA.toInt()
 
     /** Lines per where-page; 2 per row with hints plus a heading per region keeps it under a screen. */
@@ -421,13 +422,13 @@ object SpawnLayout {
         return SpawnLayoutResult(layout, itemSlots, categoryLinks)
     }
 
-    private fun rowLabel(row: SpawnPlaces.Row): Pair<String, Int> =
-        row.bucket?.let { bucketLabel(it) to bucketColor(it) } ?: ("" to HINT_COLOR)
+    private fun rowLabel(row: SpawnPlaces.Row): Pair<String, Int> = row.special?.let { SpawnPlaces.specialLabel(it) to SPECIAL_COLOR }
+        ?: (row.bucket?.let { bucketLabel(it) to bucketColor(it) } ?: ("" to HINT_COLOR))
 
     private fun wayRefs(ways: List<Int>): String =
         if (ways.size <= 2) ways.joinToString(",") { "#$it" } else "#${ways.first()}+"
 
-    private fun rowTooltip(row: SpawnPlaces.Row): List<Component> {
+    private fun rowTooltip(row: SpawnPlaces.Row, specials: List<ObtainmentInfo>): List<Component> {
         val lines = mutableListOf<Component>()
         lines += Component.literal("§f§l${row.place.name}")
         if (row.place.region.isNotBlank()) lines += Component.literal("§7${row.place.region}")
@@ -436,10 +437,15 @@ object SpawnLayout {
         } else if (row.place.biomes.size > 1) {
             row.place.biomes.drop(1).take(12).forEach { lines += Component.literal("  §8${biomeIdName(it)}") }
         }
-        for (v in row.visits.distinctBy { listOf(it.way, it.bucket, it.levels, it.hints) }) {
-            val what = v.bucket?.let { bucketLabel(it) }.orEmpty()
+        for (v in row.visits.distinctBy { listOf(it.way, it.bucket, it.special, it.levels, it.hints) }) {
+            val what = v.special?.let { SpawnPlaces.specialLabel(it) } ?: v.bucket?.let { bucketLabel(it) }.orEmpty()
             val parts = listOfNotNull(what.ifBlank { null }, v.levels?.let { levelText(it) }) + v.hints
             lines += Component.literal("§e#${v.way} §7" + parts.joinToString(", "))
+        }
+        if (row.special != null) {
+            specials.filter { it.kind == row.special }.map { it.displayDescription }.distinct().forEach {
+                lines += Component.literal("§7$it")
+            }
         }
         lines += Component.literal("§8" + tr("cobbledex-rei-emi-jei.spawn.where.see_way", row.ways.joinToString(", ")))
         if (row.best) {
@@ -498,11 +504,65 @@ object SpawnLayout {
                     layout.clipped(rowX + 6, row.hints.joinToString(" · "), right - rowX - 6, HINT_COLOR)
                     layout.line()
                 }
-                layout.addTooltipZone(rowX, top, right - rowX, layout.y - top, rowTooltip(row))
+                layout.addTooltipZone(rowX, top, right - rowX, layout.y - top, rowTooltip(row, data.specials))
             }
             layout.gap(2)
         }
         layout.gap(padding)
         return layout
+    }
+
+    fun buildSpecialLayout(data: SpawnSpecialRecipeData): SpawnLayoutResult {
+        val font = Minecraft.getInstance().font
+        val padding = PanelLayout.PADDING
+        val nameX = PanelLayout.TEXT_START_X + 6
+        val name = formatSpeciesName(data.speciesName)
+        val heading = tr("cobbledex-rei-emi-jei.spawn.special.title")
+        val width = computePanelWidth(nameX + font.width(name) + 8 + font.width(heading) + padding, 216)
+        val layout = PanelLayout(width)
+        val right = layout.right
+        val indentX = PanelLayout.INDENT_X
+        val contentW = right - indentX
+        val itemSlots = mutableListOf<ItemSlotDef>()
+
+        layout.textAt(nameX, 6, name, 0xFFFFFFFF.toInt())
+        layout.textRightAt(6, heading, SPECIAL_COLOR)
+        layout.fill(padding, 20, right, 21, DexColors.DIVIDER)
+        addSourceCaveat(layout, SpawnDataIndex.obtainmentSourceTier, width, headerHeight = 20)
+        layout.skipTo(25)
+
+        data.sources.forEachIndexed { i, o ->
+            if (i > 0) bandRule(layout)
+            val top = layout.y
+            val label = SpawnPlaces.specialLabel(o.kind ?: o.method)
+            layout.textAt(padding, top, label, SPECIAL_COLOR)
+            o.level?.let { layout.textRightAt(top, levelText(it), 0xFF0099FF.toInt()) }
+            layout.line()
+            val places = SpawnPlaces.placesFor(o, ClientPlaces).filter { it.kind != SpawnPlaces.Kind.OTHER }
+            for (p in places) {
+                val text = if (p.region.isBlank() || p.region == p.name) p.name else "${p.region} › ${p.name}"
+                layout.wrapped(indentX, text, contentW, PLACE_COLOR)
+            }
+            if (o.formAspects.isNotBlank()) {
+                layout.wrapped(indentX, SpawnDisplayHelper.formatFormAspects(o.formAspects), contentW, 0xFF9999AA.toInt())
+            }
+            layout.wrapped(indentX, o.displayDescription, contentW, 0xFFDDDDDD.toInt())
+            o.displayNotes.forEach { layout.wrapped(indentX, it, contentW, DexColors.SUBTLE) }
+            for (item in (o.items + listOfNotNull(o.block)).distinct()) {
+                val cy = layout.y
+                val stack = resolveItemStack(item)
+                if (!stack.isEmpty) itemSlots.add(ItemSlotDef(item, indentX, cy - 3, SlotRole.DISPLAY, size = 16))
+                layout.textAt(indentX + 18, cy, clipToWidth(font, SpawnDisplayHelper.resolveItemName(item), contentW - 18), 0xFFCCCCCC.toInt())
+                layout.skipTo(cy + 18)
+            }
+        }
+
+        if (data.wayTotal > 1) {
+            layout.gap(4)
+            layout.textCentered(tr("cobbledex-rei-emi-jei.spawn.of_n", data.way, data.wayTotal), DexColors.MUTED)
+            layout.line()
+        }
+        layout.gap(padding)
+        return SpawnLayoutResult(layout, itemSlots)
     }
 }

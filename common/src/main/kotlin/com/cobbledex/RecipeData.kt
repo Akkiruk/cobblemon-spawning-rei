@@ -18,8 +18,16 @@ data class SpawnWhereRecipeData(
     val pageCount: Int = 1,
     /** Friendly name of the biome with the best odds overall; first page only. */
     val bestBiome: String? = null,
+    val specials: List<ObtainmentInfo> = emptyList(),
 )
 
+/** Gifts, trades, events and one-off encounters from `special_obtainment` entries that have a kind. */
+data class SpawnSpecialRecipeData(
+    val speciesName: String,
+    val sources: List<ObtainmentInfo>,
+    val way: Int,
+    val wayTotal: Int,
+)
 
 data class PokemonOverviewRecipeData(
     val projection: PokemonPageProjection,

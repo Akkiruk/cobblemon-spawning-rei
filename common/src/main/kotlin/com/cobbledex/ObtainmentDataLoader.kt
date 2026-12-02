@@ -1,6 +1,7 @@
 package com.cobbledex
 
 import com.cobbledex.sync.WorldFacts
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.InputStreamReader
@@ -38,9 +39,12 @@ object ObtainmentDataLoader {
         return false
     }
 
-    fun loadFromAllSources(modRoots: List<Path>): Map<String, List<ObtainmentInfo>> {
+    fun loadFromAllSources(roots: List<SpawnDataLoader.ModRoot>): Map<String, List<ObtainmentInfo>> {
         val result = mutableMapOf<String, MutableList<ObtainmentInfo>>()
         var totalEntries = 0
+        // With a companion server, its files replace this client's datapacks, same as spawn data.
+        val fromServer = ServerDataView.mirrors(DATA_PATH)
+        val modRoots = roots.filter { ServerDataView.modAllowed(it.id) }.map { it.path }
 
         for (root in modRoots) {
             try {
@@ -64,12 +68,16 @@ object ObtainmentDataLoader {
             }
         }
 
-        val datapacksDir = try {
-            com.cobbledex.platform.PlatformHelper.getGameDir().resolve("datapacks")
-        } catch (_: Exception) { null }
+        if (fromServer) {
+            for (json in ServerDataView.files(DATA_PATH).values) totalEntries += parseJson(json, result, "server")
+        } else {
+            val datapacksDir = try {
+                com.cobbledex.platform.PlatformHelper.getGameDir().resolve("datapacks")
+            } catch (_: Exception) { null }
 
-        if (datapacksDir != null && Files.exists(datapacksDir) && Files.isDirectory(datapacksDir)) {
-            totalEntries += scanDatapacksDir(datapacksDir, result)
+            if (datapacksDir != null && Files.exists(datapacksDir) && Files.isDirectory(datapacksDir)) {
+                totalEntries += scanDatapacksDir(datapacksDir, result)
+            }
         }
 
         // Merge bundled defaults only if LumyMon is actually installed
@@ -143,71 +151,59 @@ object ObtainmentDataLoader {
         return count
     }
 
-    private fun parseObtainmentFile(file: Path, result: MutableMap<String, MutableList<ObtainmentInfo>>, source: String): Int {
-        var count = 0
-        try {
-            val json = Files.newInputStream(file).use { stream ->
-                InputStreamReader(stream).use { reader ->
-                    JsonParser.parseReader(reader)
-                }
-            }
+    private fun parseObtainmentFile(file: Path, result: MutableMap<String, MutableList<ObtainmentInfo>>, source: String): Int = try {
+        val json = Files.newInputStream(file).use { stream ->
+            InputStreamReader(stream).use { JsonParser.parseReader(it) }
+        }
+        parseJson(json, result, source)
+    } catch (e: Exception) {
+        DebugLog.once("obtainment-parse-${file.fileName}") { "Failed to parse obtainment file: ${e.message}" }
+        0
+    }
 
-            if (json.isJsonArray) {
-                for (element in json.asJsonArray) {
-                    val info = parseEntry(element.asJsonObject, source)
-                    if (info != null) {
-                        result.getOrPut(info.pokemon) { mutableListOf() }.add(info)
-                        count++
-                    }
-                }
-            } else if (json.isJsonObject) {
-                val obj = json.asJsonObject
-                if (obj.has("entries")) {
-                    for (element in obj.getAsJsonArray("entries")) {
-                        val info = parseEntry(element.asJsonObject, source)
-                        if (info != null) {
-                            result.getOrPut(info.pokemon) { mutableListOf() }.add(info)
-                            count++
-                        }
-                    }
-                } else {
-                    val info = parseEntry(obj, source)
-                    if (info != null) {
-                        result.getOrPut(info.pokemon) { mutableListOf() }.add(info)
-                        count++
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            DebugLog.once("obtainment-parse-${file.fileName}") { "Failed to parse obtainment file: ${e.message}" }
+    /** A file is one entry, an array of entries, or an object with an `entries` array. */
+    internal fun parseJson(json: JsonElement, result: MutableMap<String, MutableList<ObtainmentInfo>>, source: String): Int {
+        val elements = when {
+            json.isJsonArray -> json.asJsonArray.toList()
+            json.isJsonObject && json.asJsonObject.has("entries") -> json.asJsonObject.getAsJsonArray("entries").toList()
+            json.isJsonObject -> listOf(json)
+            else -> emptyList()
+        }
+        var count = 0
+        for (element in elements) {
+            if (!element.isJsonObject) continue
+            val info = parseEntry(element.asJsonObject, source) ?: continue
+            result.getOrPut(info.pokemon) { mutableListOf() }.add(info)
+            count++
         }
         return count
     }
 
-    private fun parseEntry(obj: JsonObject, source: String): ObtainmentInfo? {
+    internal fun parseEntry(obj: JsonObject, source: String): ObtainmentInfo? {
         val pokemon = obj.get("pokemon")?.asString?.lowercase() ?: return null
-        val method = obj.get("method")?.asString ?: return null
-        val description = obj.get("description")?.asString ?: ""
-        val items = obj.getAsJsonArray("items")?.map { it.asString } ?: emptyList()
-        val block = obj.get("block")?.asString
-        val structure = obj.get("structure")?.asString
-        val dimension = obj.get("dimension")?.asString
-        val notes = obj.getAsJsonArray("notes")?.map { it.asString } ?: emptyList()
-        val formAspects = obj.get("form")?.asString ?: ""
+        val kind = obj.get("kind")?.asString?.lowercase()?.takeIf { it in KINDS }
+        // Entries with a kind may leave method out, it then reads the same as the kind.
+        val method = obj.get("method")?.asString ?: kind ?: return null
+        val level = obj.get("level")?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.ifBlank { null }
 
         return ObtainmentInfo(
             pokemon = pokemon,
-            formAspects = formAspects,
+            formAspects = obj.get("form")?.asString ?: "",
             method = method,
-            description = description,
-            items = items,
-            block = block,
-            structure = structure,
-            dimension = dimension,
-            notes = notes,
-            source = source
+            description = obj.get("description")?.asString ?: "",
+            items = obj.getAsJsonArray("items")?.map { it.asString } ?: emptyList(),
+            block = obj.get("block")?.asString,
+            structure = obj.get("structure")?.asString,
+            dimension = obj.get("dimension")?.asString,
+            notes = obj.getAsJsonArray("notes")?.map { it.asString } ?: emptyList(),
+            source = source,
+            kind = kind,
+            biome = obj.get("biome")?.asString,
+            level = level,
         )
     }
+
+    private val KINDS = setOf("gift", "trade", "event", "static")
 
     private fun loadBundledDefaults(): Map<String, List<ObtainmentInfo>> {
         val result = mutableMapOf<String, MutableList<ObtainmentInfo>>()

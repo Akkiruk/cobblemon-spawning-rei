@@ -94,7 +94,7 @@ class SpawnPlacesTest {
             spawn(listOf("#ct:place/kanto/power_plant", "#ct:place/johto/ruins"), bucket = "rare", weight = 1f, level = "30-40", id = "a"),
             spawn(listOf("#ct:place/johto/ruins"), bucket = "common", weight = 5f, level = "10-15", time = "night", id = "b"),
         ))
-        val sections = SpawnPlaces.sections(ways, ct)
+        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
         assertEquals(listOf("Johto", "Kanto"), sections.map { it.heading })
         val ruins = sections[0].rows.single()
         assertEquals("common", ruins.bucket)
@@ -116,9 +116,33 @@ class SpawnPlacesTest {
         ), hints)
     }
 
+    @Test fun specialsWithAKindGetRows() {
+        val gift = ObtainmentInfo(pokemon = "pikachu", method = "gift", description = "From a scientist", kind = "gift",
+            biome = "ct:kanto/power_plant", level = "5")
+        val plain = ObtainmentInfo(pokemon = "pikachu", method = "altar", description = "Altar")
+        val ways = SpawnWays.sorted(listOf(spawn(listOf("#ct:place/johto/ruins"))))
+        val sections = SpawnPlaces.sections(ways, listOf(gift, plain), specialWay = 2, lookup = ct)
+        val rows = sections.flatMap { it.rows }
+        assertEquals(2, rows.size)
+        val giftRow = rows.single { it.special != null }
+        assertEquals("gift", giftRow.special)
+        assertEquals("Kanto", giftRow.place.region)
+        assertEquals(listOf(2), giftRow.ways)
+        assertEquals("5", giftRow.levels)
+        // a sure thing sorts ahead of random spawns
+        assertEquals("Kanto", sections.first().heading)
+    }
+
+    @Test fun specialWithoutAPlaceGoesUnderOtherWays() {
+        val trade = ObtainmentInfo(pokemon = "pikachu", method = "trade", description = "Trade a Raichu", kind = "trade")
+        val p = SpawnPlaces.placesFor(trade, ct).single()
+        assertEquals("cobbledex-rei-emi-jei.spawn.where.other", p.region)
+        assertEquals("Trade a Raichu", p.name)
+    }
+
     @Test fun longListsPageWithTheHeadingRepeated() {
         val biomes = (1..30).map { "ct:kanto/spot_$it" }
-        val sections = SpawnPlaces.sections(SpawnWays.sorted(listOf(spawn(biomes))), ct)
+        val sections = SpawnPlaces.sections(SpawnWays.sorted(listOf(spawn(biomes))), emptyList(), null, ct)
         val pages = SpawnPlaces.paginate(sections, maxLines = 12) { 1 }
         assertEquals(3, pages.size)
         assertTrue(pages.all { page -> page.first().heading == "Kanto" })

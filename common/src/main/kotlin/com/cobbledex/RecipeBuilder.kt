@@ -45,33 +45,47 @@ object RecipeBuilder {
     fun buildOverviewFor(speciesName: String): PokemonOverviewRecipeData? =
         PageProjectionBuilder.pokemon(speciesName)?.let { PokemonOverviewRecipeData(it) }
 
-    class SpawnPages(val where: List<SpawnWhereRecipeData>, val ways: List<SpawnRecipeData>)
+    class SpawnPages(
+        val where: List<SpawnWhereRecipeData>,
+        val ways: List<SpawnRecipeData>,
+        val special: SpawnSpecialRecipeData?,
+    )
+
+    /** Special sources with a kind show on the spawn pages as well as the Obtainment tab. */
+    fun spawnSpecials(species: String): List<ObtainmentInfo> =
+        SpawnDataIndex.getObtainmentFor(species).filter { it.kind != null }
 
     /**
-     * Everything on a species' spawn tab: the where-to-find-it pages, then one page per way. Ways are
-     * numbered in page order and the where-page refers to them by number.
+     * Everything on a species' spawn tab: the where-to-find-it pages, one page per way, and the special
+     * encounters page. Ways are numbered in page order and the where-page refers to them by number.
      */
     fun buildSpawnPages(species: String, spawns: List<SpawnInfo>): SpawnPages {
         val entries = SpawnPageBuilder.sortedSpawns(spawns)
+        val specials = spawnSpecials(species)
+        val specialWay = if (specials.isNotEmpty()) entries.size + 1 else null
+        val total = entries.size + if (specialWay != null) 1 else 0
+
         val ways = entries.map { e ->
-            SpawnRecipeData(species, e.spawn, e.formVariants, e.habitats, e.overallIndex, entries.size)
+            SpawnRecipeData(species, e.spawn, e.formVariants, e.habitats, e.overallIndex, total)
         }
+        val special = specialWay?.let { SpawnSpecialRecipeData(species, specials, it, total) }
 
         // with region places the star marks where it's much more common instead
         val best = SpawnDataIndex.headlineSpawnBiome(entries.map { it.spawn })
             ?.takeIf { CobbleDexConfig.get().showBestBiome && entries.none { e -> e.spawn.where != null } }
-        val sections = SpawnPlaces.sections(entries, ClientPlaces, best)
+        val sections = SpawnPlaces.sections(entries, specials, specialWay, ClientPlaces, best)
         // A single place says nothing the one detail page doesn't.
-        if (sections.sumOf { it.rows.size } < 2) return SpawnPages(emptyList(), ways)
+        if (sections.sumOf { it.rows.size } < 2) return SpawnPages(emptyList(), ways, special)
 
         val pages = SpawnPlaces.paginate(sections, SpawnLayout.WHERE_PAGE_LINES, SpawnLayout::rowLines)
         val where = pages.mapIndexed { i, page ->
             SpawnWhereRecipeData(
                 species, page, i, pages.size,
                 bestBiome = if (i == 0) best?.let { formatBiomeName(it) } else null,
+                specials = specials,
             )
         }
-        return SpawnPages(where, ways)
+        return SpawnPages(where, ways, special)
     }
 
     fun buildAllEvolutionRecipes(

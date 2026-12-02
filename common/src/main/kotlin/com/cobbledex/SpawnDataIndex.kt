@@ -552,7 +552,7 @@ object SpawnDataIndex {
     /** Special obtainment methods, defined by addon mods and datapacks - never a Cobblemon concept. */
     private fun loadObtainment() {
         try {
-            val own = ObtainmentDataLoader.loadFromAllSources(SpawnDataLoader.getModRootPaths())
+            val own = ObtainmentDataLoader.loadFromAllSources(SpawnDataLoader.findAllModRootsWithIds())
             val found = WorldView.facts()?.let { ObtainmentDataLoader.fromPlaces(it, own, fossilsBySpecies) }.orEmpty()
             obtainmentBySpecies = normalizeMapKeys(own.mapValues { (species, infos) -> infos + found[species].orEmpty() } + (found - own.keys))
             obtainmentSourceTier = if (obtainmentBySpecies.isEmpty()) DataSourceTier.UNAVAILABLE

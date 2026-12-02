@@ -9,6 +9,8 @@ object SpawnPageBuilder {
     fun build(data: SpawnRecipeData): SpawnLayout.SpawnLayoutResult = SpawnLayout.buildSpawnLayout(data)
 
     fun buildWhere(data: SpawnWhereRecipeData): PanelLayout = SpawnLayout.buildWhereLayout(data)
+
+    fun buildSpecial(data: SpawnSpecialRecipeData): SpawnLayout.SpawnLayoutResult = SpawnLayout.buildSpecialLayout(data)
 }
 
 object EvolutionPageBuilder {
