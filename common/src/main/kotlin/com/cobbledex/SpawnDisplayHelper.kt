@@ -1,17 +1,12 @@
 package com.cobbledex
 
-import com.cobbledex.config.CobbleDexConfig
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
-import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.core.registries.BuiltInRegistries
-import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceLocation
-import net.minecraft.tags.TagKey
 import net.minecraft.world.item.ItemStack
-import net.minecraft.world.level.biome.Biome
 import java.util.concurrent.ConcurrentHashMap
 
 object SpawnDisplayHelper {
@@ -22,8 +17,6 @@ object SpawnDisplayHelper {
     )
 
     private val pokemonTooltipCache = ConcurrentHashMap<String, CachedPokemonTooltip>()
-
-    data class MergedSpawn(val spawn: SpawnInfo, val formVariants: List<String>)
 
     data class ChainLayoutResult(
         val layout: PanelLayout,
@@ -44,8 +37,6 @@ object SpawnDisplayHelper {
         "ultra-rare" to 0xFFE040FB.toInt()
     )
 
-    private val BUCKET_ORDER = listOf("common", "uncommon", "rare", "ultra-rare")
-
     fun bucketColor(bucket: String): Int =
         BUCKET_COLORS[bucket.lowercase()] ?: 0xFFAAAAAA.toInt()
 
@@ -56,78 +47,6 @@ object SpawnDisplayHelper {
         "ultra-rare" -> tr("cobbledex-rei-emi-jei.bucket.ultra_rare")
         else -> titleCase(bucket)
     }
-
-    fun bucketSortOrder(bucket: String): Int =
-        BUCKET_ORDER.indexOf(bucket.lowercase()).let { if (it < 0) 99 else it }
-
-    // --- Spawn merge ---
-
-    fun mergeVariantSpawns(spawns: List<SpawnInfo>): List<MergedSpawn> {
-        val groups = spawns.groupBy { spawnMergeKey(it) }
-        return groups.map { (_, group) ->
-            val primary = group.first()
-            val variants = group
-                .filter { it.formAspects.isNotBlank() && !it.onOwnFormPage }
-                .map { formatFormAspects(it.formAspects) }
-                .distinct()
-            MergedSpawn(primary, variants)
-        }
-    }
-
-    private fun spawnMergeKey(s: SpawnInfo): String {
-        return "${s.pokemon}|${s.bucket}|${s.weight}|${s.levelRange}|${s.context}|" +
-            "${s.biomes.sorted()}|${s.timeRange}|${s.weather}|${s.dimensions.sorted()}|" +
-            "${s.structures.sorted()}|${s.canSeeSky}|${s.minLight}|${s.maxLight}|" +
-            "${s.minSkyLight}|${s.maxSkyLight}|${s.minY}|${s.maxY}|" +
-            "${s.neededNearbyBlocks.sorted()}|${s.neededBaseBlocks.sorted()}|" +
-            "${s.moonPhase}|${s.presets.sorted()}|${s.fluid}|${serializeAntiCondition(s.anticondition)}|" +
-            "${serializeWeightMultipliers(s.weightMultipliers)}|${s.minLureLevel}|${s.conditionWarnings.sorted()}|" +
-            "${s.isPokeSnack}|${s.isSlimeChunk}|${s.herd?.rosterKey()}|" +
-            "${s.maxLureLevel}|${s.rodType}|${s.bait}|${s.minX}|${s.maxX}|${s.minZ}|${s.maxZ}|" +
-            "${s.minHeight}|${s.maxHeight}|${s.spawnDrops.map { it.itemId }.sorted()}|" +
-            "${s.habitat?.habitatNameKey}:${s.habitat?.phases}" + (s.where?.let { "|${it.hashCode()}" } ?: "")
-    }
-
-    private fun serializeAntiCondition(anticondition: SpawnAntiCondition?): String {
-        if (anticondition == null || anticondition.isEmpty) return ""
-        return listOf(
-            anticondition.biomes.sorted().joinToString(","),
-            anticondition.structures.sorted().joinToString(","),
-            anticondition.neededBaseBlocks.sorted().joinToString(","),
-            anticondition.neededNearbyBlocks.sorted().joinToString(","),
-            anticondition.minY?.toString().orEmpty(),
-            anticondition.maxY?.toString().orEmpty(),
-            anticondition.timeRange.orEmpty(),
-            anticondition.dimensions.sorted().joinToString(","),
-            anticondition.isRaining?.toString().orEmpty(),
-            anticondition.isThundering?.toString().orEmpty(),
-            anticondition.minLight?.toString().orEmpty(),
-            anticondition.maxLight?.toString().orEmpty(),
-            anticondition.moonPhase.orEmpty(),
-            anticondition.minLureLevel?.toString().orEmpty(),
-            anticondition.maxLureLevel?.toString().orEmpty(),
-            anticondition.isSlimeChunk?.toString().orEmpty(),
-            anticondition.isPokeSnack?.toString().orEmpty(),
-        ).joinToString("|")
-    }
-
-    private fun serializeWeightMultipliers(multipliers: List<WeightMultiplier>): String =
-        multipliers.joinToString(";") { multiplier ->
-            buildString {
-                append(multiplier.multiplier)
-                append(":")
-                append(multiplier.conditionSummary)
-                append(":")
-                append(multiplier.conditionParts.joinToString(",") { part ->
-                    listOf(
-                        part.type,
-                        part.text.orEmpty(),
-                        part.number?.toString().orEmpty(),
-                        part.ids.sorted().joinToString("+")
-                    ).joinToString("~")
-                })
-            }
-        }
 
     // --- Condition / location / exclusion builders ---
 
@@ -210,46 +129,6 @@ object SpawnDisplayHelper {
         }
     }
 
-
-    fun buildExclusionLines(anti: SpawnAntiCondition): List<String> {
-        val lines = mutableListOf<String>()
-        if (anti.biomes.isNotEmpty()) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.biomes", anti.biomes.map { formatBiomeName(it) }.joinToString(", ")))
-        }
-        if (anti.structures.isNotEmpty()) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.structures", anti.structures.map { formatStructureName(it) }.joinToString(", ")))
-        }
-        if (anti.minY != null || anti.maxY != null) {
-            val r = listOfNotNull(anti.minY?.let { "Y \u2265 $it" }, anti.maxY?.let { "Y \u2264 $it" })
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.height", r.joinToString(", ")))
-        }
-        if (anti.timeRange != null) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.time", formatTimeRange(anti.timeRange)))
-        }
-        if (anti.dimensions.isNotEmpty()) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.dimensions", anti.dimensions.map { formatDimension(it) }.joinToString(", ")))
-        }
-        if (anti.isThundering == true) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.weather", tr("cobbledex-rei-emi-jei.weather.thunder")))
-        } else if (anti.isRaining == true) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.weather", tr("cobbledex-rei-emi-jei.weather.rain")))
-        } else if (anti.isRaining == false) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.weather", tr("cobbledex-rei-emi-jei.weather.clear")))
-        }
-        if (anti.minLight != null || anti.maxLight != null) {
-            val r = listOfNotNull(anti.minLight?.let { "\u2265 $it" }, anti.maxLight?.let { "\u2264 $it" })
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.light", r.joinToString(", ")))
-        }
-        if (anti.moonPhase != null) {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.moon", formatMoonPhase(anti.moonPhase)))
-        }
-        WeightConditionParts.rangeText(anti.minLureLevel, anti.maxLureLevel)?.let {
-            lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.lure", it))
-        }
-        if (anti.isSlimeChunk == true) lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.slime_chunk"))
-        if (anti.isPokeSnack == true) lines.add(tr("cobbledex-rei-emi-jei.spawn.excluded.poke_snack"))
-        return lines
-    }
 
     // --- Formatting ---
 
@@ -420,113 +299,6 @@ object SpawnDisplayHelper {
         layout.fill(PanelLayout.PADDING, dividerY, layout.right, dividerY + 1, DexColors.DIVIDER)
     }
 
-    // --- Display spawn builder (shared across REI/JEI/EMI) ---
-    //
-    // Two merge passes: mergeVariantSpawns collapses form aspects (Unown letters, Magikarp patterns);
-    // then everything with the same SpawnPageModel.displayGroupKey is unioned into one page, so the
-    // index's "N ways to spawn" count matches the number of detail pages exactly.
-
-    data class SortedSpawnEntry(
-        val spawn: SpawnInfo,               // representative, with biomes/structures/mults unioned
-        val formVariants: List<String>,
-        val habitats: List<HabitatContext>,
-        val overallIndex: Int,
-        val overallTotal: Int,
-    )
-
-    fun buildSortedSpawns(spawns: List<SpawnInfo>): List<SortedSpawnEntry> {
-        val rawMerged = mergeVariantSpawns(spawns)
-        // Every herd-membership entry (one per herd, per biome variant, per bucket) collapses to a
-        // single "in a herd" row on the spawn page; the real detail lives on the Herds tab.
-        val (herdEntries, plainEntries) = rawMerged.partition { it.spawn.herd != null }
-        val variantMerged = if (herdEntries.isEmpty()) plainEntries else {
-            val where = herdEntries.mapNotNull { it.spawn.where }.reduceOrNull { a, b -> a + b }
-            val first = herdEntries.first().spawn
-            plainEntries + MergedSpawn(
-                first.copy(
-                    where = where, levelRange = where?.levels() ?: first.levelRange,
-                    biomes = emptyList(), structures = emptyList(), dimensions = emptyList(),
-                    neededNearbyBlocks = emptyList(), neededBaseBlocks = emptyList(),
-                    anticondition = null, weightMultipliers = emptyList(), timeRange = null,
-                    canSeeSky = null, minLight = null, maxLight = null, minSkyLight = null, maxSkyLight = null,
-                    minY = null, maxY = null, moonPhase = null, isPokeSnack = null,
-                    bucket = herdEntries.map { it.spawn.bucket }.minByOrNull { bucketSortOrder(it) } ?: "common",
-                ),
-                emptyList(),
-            )
-        }
-        val groups = variantMerged.groupBy { SpawnPageModel.displayGroupKey(it.spawn) }
-
-        val merged = groups.values.map { members ->
-            val reps = members.map { it.spawn }
-            val rep = reps.first().copy(
-                biomes = reps.flatMap { it.biomes }.distinct(),
-                structures = reps.flatMap { it.structures }.distinct(),
-                neededNearbyBlocks = reps.flatMap { it.neededNearbyBlocks }.distinct(),
-                neededBaseBlocks = reps.flatMap { it.neededBaseBlocks }.distinct(),
-                weightMultipliers = reps.flatMap { it.weightMultipliers }.distinctBy { serializeWeightMultipliers(listOf(it)) },
-                minLureLevel = reps.mapNotNull { it.minLureLevel }.minOrNull(),
-                weight = reps.maxOf { it.weight },
-            ).let { rep ->
-                val where = reps.mapNotNull { it.where }.reduceOrNull { a, b -> a + b } ?: return@let rep
-                rep.copy(where = where, levelRange = where.levels() ?: rep.levelRange)
-            }
-            Triple(rep, members.flatMap { it.formVariants }.distinct(), reps.mapNotNull { it.habitat }.distinctBy { it.habitatNameKey })
-        }.sortedWith(
-            compareBy<Triple<SpawnInfo, List<String>, List<HabitatContext>>> { bucketSortOrder(it.first.bucket) }
-                .thenBy { it.first.context }
-                .thenByDescending { it.first.weight }
-        )
-
-        return merged.mapIndexed { i, (rep, forms, habitats) ->
-            SortedSpawnEntry(rep, forms, habitats, i + 1, merged.size)
-        }
-    }
-
-    // --- Biome tooltip builder ---
-
-    private fun resolveBiomeTag(tagId: String): List<String> {
-        val clean = tagId.removePrefix("#")
-        val loc = ResourceLocation.tryParse(clean) ?: return emptyList()
-        val tagKey = TagKey.create(Registries.BIOME, loc)
-        val registry = Minecraft.getInstance().connection?.registryAccess()
-            ?.registryOrThrow(Registries.BIOME) ?: return emptyList()
-        val tag = registry.getTag(tagKey)
-        if (tag.isEmpty) return emptyList()
-        return tag.get().map { holder ->
-            holder.unwrapKey().map { it.location().toString() }.orElse("")
-        }.filter { it.isNotEmpty() }.sorted()
-    }
-
-    private fun translateBiomeId(id: String): String {
-        val loc = ResourceLocation.tryParse(id) ?: return titleCase(id)
-        val key = "biome.${loc.namespace}.${loc.path}"
-        val translated = tr(key)
-        return if (translated != key) translated else titleCase(loc.path.replace("_", " "))
-    }
-
-    private fun buildSingleBiomeTooltip(biomeId: String): List<Component> {
-        val lines = mutableListOf<Component>()
-        val pretty = formatBiomeName(biomeId)
-
-        if (biomeId.startsWith("#")) {
-            lines.add(Component.literal("§e§l$pretty"))
-            val resolved = resolveBiomeTag(biomeId)
-            if (resolved.isNotEmpty()) {
-                for (id in resolved) {
-                    lines.add(Component.literal("  §7${translateBiomeId(id)}"))
-                }
-            } else {
-                lines.add(Component.literal("  §8${biomeId.removePrefix("#")}"))
-            }
-        } else {
-            lines.add(Component.literal("§f${translateBiomeId(biomeId)}"))
-            lines.add(Component.literal("§8$biomeId"))
-        }
-
-        return lines
-    }
-
     // --- Ability / Move tooltip builders ---
 
     private fun abilityDescKey(name: String): String =
@@ -623,7 +395,7 @@ object SpawnDisplayHelper {
 
         val counts = mutableListOf<Component>()
         val spawns = queries.getSpawnsFor(normalized)
-        if (spawns.isNotEmpty()) counts.add(tooltipLine(tr("cobbledex-rei-emi-jei.tooltip.spawns", buildSortedSpawns(spawns).size), ChatFormatting.GREEN))
+        if (spawns.isNotEmpty()) counts.add(tooltipLine(tr("cobbledex-rei-emi-jei.tooltip.spawns", SpawnWays.sorted(spawns).size), ChatFormatting.GREEN))
         val evosFrom = queries.getEvolutionsFrom(normalized)
         val evosTo = queries.getEvolutionsTo(normalized)
         val evoCount = evosFrom.size + evosTo.size
@@ -647,393 +419,6 @@ object SpawnDisplayHelper {
 
     private fun tooltipLine(text: String, color: ChatFormatting) =
         Component.literal(text).withStyle(color)
-
-    // --- Spawn layout builder (single source of truth for measure + render) ---
-
-    data class SpawnLayoutResult(
-        val layout: PanelLayout,
-        val itemSlots: List<ItemSlotDef>,
-        val categoryLinks: List<CategoryLinkDef> = emptyList(),
-    )
-
-    private fun bandLabel(layout: PanelLayout, key: String, color: Int = 0xFFE8E8E8.toInt()) {
-        layout.text(PanelLayout.PADDING, tr(key), color)
-        layout.line()
-    }
-
-    private fun bandRule(layout: PanelLayout) {
-        layout.gap(2)
-        layout.fill(PanelLayout.PADDING, layout.y, layout.right, layout.y + 1, DexColors.DIVIDER_FAINT)
-        layout.gap(4)
-    }
-
-    /** Up to [visible] friendly names, then `\u2026 +N more \u25BE` with the full list on hover. */
-    private fun collapsedList(
-        layout: PanelLayout, x: Int, maxWidth: Int, items: List<String>, color: Int,
-        visible: Int = 5, perItemTooltip: ((Int) -> List<Component>)? = null,
-    ) {
-        if (items.isEmpty()) return
-        val shown = items.take(visible)
-        val placements = layout.wrappedItemsWithPositions(x, shown, ", ", maxWidth, color)
-        perItemTooltip?.let { tt ->
-            placements.forEachIndexed { i, p ->
-                layout.addTooltipZone(p.x, p.y, p.width, PanelLayout.LINE_HEIGHT, tt(i))
-            }
-        }
-        if (items.size > visible) {
-            val moreText = tr("cobbledex-rei-emi-jei.spawn.more", items.size - visible)
-            val moreY = layout.y
-            layout.text(x, moreText, 0xFF9999AA.toInt())
-            layout.line()
-            val full = items.indices.map { i ->
-                perItemTooltip?.invoke(i)?.firstOrNull()
-                    ?: Component.literal(items[i]).withStyle { it.withColor(color) }
-            }
-            layout.addTooltipZone(x, moreY, layout.font.width(moreText), PanelLayout.LINE_HEIGHT, full)
-        }
-    }
-
-    /** The places region by region, then whatever land has none under the biomes it needs. */
-    private fun whereLines(layout: PanelLayout, where: SpawnWhere, spawn: SpawnInfo, x: Int) {
-        val width = layout.right - x
-        for (region in where.regions.filter { it.places.isNotEmpty() }) {
-            layout.text(x, region.displayName, 0xFF88CCFF.toInt())
-            layout.line()
-            collapsedList(
-                layout, x + 6, width - 6,
-                region.places.map { (if (it.often) "\u2605 " else "") + "${it.name} (${rangeText(it.levels)})" },
-                0xFFCCA066.toInt(), visible = 4,
-                perItemTooltip = { i -> placeTooltip(region, region.places[i]) },
-            )
-        }
-        if (where.places.any { it.often }) {
-            layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.often"), width, 0xFF9999AA.toInt())
-        }
-        if (where.places.isNotEmpty() && where.places.all { it.spots }) {
-            layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.spots"), width, 0xFFCC9999.toInt())
-        }
-        val other = where.regions.filter { it.other }
-        if (other.isEmpty()) return
-        val levels = other.map { it.otherLevels }
-        layout.wrapped(x, other.joinToString(", ") { it.otherName } + "  " + levelText(rangeText(levels.minOf { it.first }..levels.maxOf { it.last })),
-            width, 0xFF88CCFF.toInt())
-        // the places' own tags say nothing out there
-        val biomes = SpawnPageModel.splitBiomes(spawn.biomes).climateOrConcrete.filterNot { it.removePrefix("#").startsWith("cobbleterrain:") }
-        collapsedList(
-            layout, x + 6, width - 6, biomes.map { formatBiomeName(it) }, 0xFFAAAAAA.toInt(), visible = 3,
-            perItemTooltip = { i -> buildSingleBiomeTooltip(biomes[i]) },
-        )
-    }
-
-    private fun placeTooltip(region: RegionWhere, place: PlaceHit): List<Component> = buildList {
-        add(Component.literal("§f" + tr("cobbledex-rei-emi-jei.spawn.where.place", place.name, region.displayName)))
-        add(Component.literal("§7" + levelText(rangeText(place.levels))))
-        if (place.often) add(Component.literal("§6" + tr("cobbledex-rei-emi-jei.spawn.where.often")))
-        if (place.spots) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.spots")))
-        if (place.late) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.late")))
-        place.sky?.let { add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.sky_$it"))) }
-    }
-
-    private fun timeLine(t: SpawnPageModel.TimeLabel): String? = when (t) {
-        SpawnPageModel.TimeLabel.DAY -> tr("cobbledex-rei-emi-jei.spawn.time.day")
-        SpawnPageModel.TimeLabel.NIGHT -> tr("cobbledex-rei-emi-jei.spawn.time.night")
-        SpawnPageModel.TimeLabel.DAWN -> tr("cobbledex-rei-emi-jei.spawn.time.dawn")
-        SpawnPageModel.TimeLabel.DUSK -> tr("cobbledex-rei-emi-jei.spawn.time.dusk")
-        SpawnPageModel.TimeLabel.ANY, SpawnPageModel.TimeLabel.ODD -> null
-    }
-
-    private fun weatherLine(spawn: SpawnInfo): String? = when {
-        spawn.weather.isThundering == true -> tr("cobbledex-rei-emi-jei.weather.thunder")
-        spawn.weather.isRaining == true -> tr("cobbledex-rei-emi-jei.weather.rain")
-        spawn.weather.isRaining == false -> tr("cobbledex-rei-emi-jei.weather.clear")
-        else -> null
-    }
-
-    private fun multiplierLine(wm: WeightMultiplier): Pair<String, Boolean> {
-        val arrow = if (wm.multiplier < 1f) "\u25BC" else if (wm.multiplier > 1f) "\u25B2" else "\u25CF"
-        SpawnPageModel.phraseMultiplier(wm)?.let { return "$arrow ${it.text}" to it.spatial }
-        return "$arrow ${formatWeight(wm.multiplier)}x ${wm.displayConditionSummary()}" to false
-    }
-
-    fun buildSpawnLayout(
-        speciesName: String,
-        spawn: SpawnInfo,
-        mergedFormVariants: List<String>,
-        habitats: List<HabitatContext>,
-        spawnIndex: Int,
-        spawnTotal: Int,
-    ): SpawnLayoutResult {
-        val font = Minecraft.getInstance().font
-        val padding = PanelLayout.PADDING
-        val nameX = PanelLayout.TEXT_START_X + 6
-        val name = formatSpeciesName(speciesName)
-        val lvText = levelText(spawn.levelRange)
-        val bucketText = bucketLabel(spawn.bucket).uppercase()
-        val bColor = bucketColor(spawn.bucket)
-
-        val formTag: String? = when {
-            mergedFormVariants.isEmpty() -> null
-            mergedFormVariants.size > 3 -> tr("cobbledex-rei-emi-jei.spawn.forms_n", mergedFormVariants.size)
-            else -> mergedFormVariants.joinToString(", ")
-        }
-
-        val split = SpawnPageModel.splitBiomes(spawn.biomes)
-        val antiSplit = SpawnPageModel.interpretAnti(spawn.anticondition)
-        val categoryLinks = mutableListOf<CategoryLinkDef>()
-        val hasStructure = spawn.structures.isNotEmpty()
-        val chips = SpawnPageModel.blockChips(spawn.neededBaseBlocks, spawn.neededNearbyBlocks, hasStructure)
-        val mults = if (CobbleDexConfig.get().showSpawnWeights)
-            spawn.weightMultipliers.map { multiplierLine(it) } else emptyList()
-
-        val width = computePanelWidth(
-            nameX + font.width(name) + (formTag?.let { font.width(" \u2039$it\u203A") } ?: 0) + padding,
-            padding + font.width(name) + 8 + font.width(lvText) + padding,
-            216,
-        )
-        val layout = PanelLayout(width)
-        val right = layout.right
-        val contentW = right - padding
-        val itemSlots = mutableListOf<ItemSlotDef>()
-
-        // ---------- header ----------
-        var hx = nameX
-        layout.textAt(hx, 6, name, 0xFFFFFFFF.toInt())
-        hx += font.width(name)
-        if (formTag != null) {
-            val tagStr = " \u2039$formTag\u203A"
-            val tagClipped = clipToWidth(font, tagStr, (right - hx - font.width(lvText) - 6).coerceAtLeast(8))
-            layout.textAt(hx, 6, tagClipped, 0xFF9999AA.toInt())
-            if (mergedFormVariants.size > 3) {
-                layout.addTooltipZone(hx, 6, font.width(tagClipped), PanelLayout.LINE_HEIGHT,
-                    listOf(Component.literal(mergedFormVariants.joinToString(", ")).withStyle { it.withColor(0xDDDDDD) }))
-            }
-        }
-        layout.textRightAt(6, lvText, 0xFF0099FF.toInt())
-        layout.textAt(nameX, 18, bucketText, bColor)
-        layout.fill(padding, 30, right, 31, DexColors.DIVIDER)
-        addSourceCaveat(layout, SpawnDataIndex.spawnSourceTier, width, headerHeight = 30)
-        layout.skipTo(35)
-
-        val indentX = PanelLayout.INDENT_X
-
-        // ---------- WHERE ----------
-        val where = spawn.where
-        val biomeIds = if (where == null) split.climateOrConcrete else emptyList()
-        val extraDims = spawn.dimensions.filter { !it.contains("overworld") }
-        val posLine = if (spawn.context != "grounded" && spawn.context != "fishing") spawn.displayContext else null
-        val spatialMults = mults.filter { it.second }
-        val placement = placementLines(spawn)
-        val altLine = when {
-            spawn.minY != null && spawn.maxY != null -> tr("cobbledex-rei-emi-jei.spawn.cond.y_range", spawn.minY!!, spawn.maxY!!)
-            spawn.minY != null -> tr("cobbledex-rei-emi-jei.spawn.cond.y_min", spawn.minY!!)
-            spawn.maxY != null -> tr("cobbledex-rei-emi-jei.spawn.cond.y_max", spawn.maxY!!)
-            else -> null
-        }
-        val lavaLine = if (spawn.fluid?.contains("lava") == true && spawn.context != "submerged")
-            tr("cobbledex-rei-emi-jei.spawn.special.in_fluid", tr("cobbledex-rei-emi-jei.fluid.lava")) else null
-        val habitatList = habitats.ifEmpty { listOfNotNull(spawn.habitat) }
-        val noBiomeOrStructure = where == null && biomeIds.isEmpty() && spawn.structures.isEmpty()
-        // Whole-dimension tags: "Overworld" only earns a line when it's the only "where" there is.
-        val pureOverworld = split.hasOverworld && noBiomeOrStructure && split.dimensions.isEmpty()
-        val dimLabels = when {
-            pureOverworld -> listOf(tr("cobbledex-rei-emi-jei.spawn.anywhere_overworld"))
-            split.hasOverworld && noBiomeOrStructure && split.dimensions.isNotEmpty() ->
-                listOf(tr("cobbledex-rei-emi-jei.spawn.dim.overworld")) + split.dimensions
-            where != null -> emptyList()
-            else -> split.dimensions
-        }
-        val whereHas = biomeIds.isNotEmpty() || spawn.structures.isNotEmpty() || dimLabels.isNotEmpty() ||
-            extraDims.isNotEmpty() || posLine != null || altLine != null || lavaLine != null ||
-            habitatList.isNotEmpty() || antiSplit.positiveWhere.isNotEmpty() ||
-            where != null || spawn.isPokeSnack == true || spawn.herd != null || spatialMults.isNotEmpty() ||
-            placement.isNotEmpty()
-        if (whereHas) {
-            bandLabel(layout, "cobbledex-rei-emi-jei.spawn.band.where")
-            for (h in habitatList) {
-                h.displayLines().forEachIndexed { i, line ->
-                    layout.wrapped(indentX, line, contentW, if (i == 0) 0xFFCCA066.toInt() else 0xFFAAAAAA.toInt())
-                }
-            }
-            where?.let { whereLines(layout, it, spawn, indentX) }
-            if (biomeIds.isNotEmpty()) {
-                // The biome with clearly better odds is pulled to the front and marked with a star;
-                // its tooltip explains why. Every biome is still listed - nothing is dropped.
-                val best = if (CobbleDexConfig.get().showBestBiome)
-                    SpawnDataIndex.bestSpawnBiomeForWay(spawn) else null
-                val orderedBiomes = if (best != null)
-                    listOf(best) + biomeIds.filterNot { it == best } else biomeIds
-                val labels = orderedBiomes.map { token ->
-                    val name = formatBiomeName(token)
-                    if (token == best) "★ $name" else name
-                }
-                collapsedList(
-                    layout, indentX, right - indentX,
-                    labels, 0xFFCCA066.toInt(), visible = 5,
-                    perItemTooltip = { i ->
-                        val token = orderedBiomes[i]
-                        if (token == best)
-                            buildSingleBiomeTooltip(token) + listOf(
-                                Component.literal(""),
-                                Component.literal("§6★ §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title")),
-                                Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.biome_best.tooltip")),
-                            )
-                        else buildSingleBiomeTooltip(token)
-                    },
-                )
-            }
-            if (spawn.structures.isNotEmpty()) {
-                collapsedList(
-                    layout, indentX, right - indentX,
-                    spawn.structures.map { formatStructureName(it) }, 0xFFCCB080.toInt(), visible = 4,
-                )
-            }
-            val dimColor = if (noBiomeOrStructure) 0xFFCCA066.toInt() else 0xFFAAAAAA.toInt()
-            dimLabels.forEach { d ->
-                val text = if (noBiomeOrStructure) d else tr("cobbledex-rei-emi-jei.spawn.in_dim", d)
-                layout.wrapped(indentX, text, contentW, dimColor)
-            }
-            extraDims.forEach {
-                layout.wrapped(indentX, tr("cobbledex-rei-emi-jei.spawn.in_dim", formatDimension(it)), contentW, 0xFFAAAAAA.toInt())
-            }
-            posLine?.let { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
-            lavaLine?.let { layout.wrapped(indentX, it, contentW, 0xFFCC8866.toInt()) }
-            altLine?.let { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
-            antiSplit.positiveWhere.forEach { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
-            if (spawn.isPokeSnack == true) {
-                layout.wrapped(indentX, "\u25C6 " + tr("cobbledex-rei-emi-jei.spawn.poke_snack"), contentW, 0xFFDDAA55.toInt())
-            }
-            if (spawn.herd != null) {
-                val hy = layout.y
-                val text = tr("cobbledex-rei-emi-jei.spawn.herd.pointer")
-                layout.wrapped(indentX, text, contentW, 0xFFFFCC66.toInt())
-                categoryLinks.add(CategoryLinkDef(HerdsDex.id, speciesName, indentX, hy, contentW - indentX, layout.y - hy))
-            }
-            placement.forEach { layout.wrapped(indentX, it, contentW, 0xFFAAAAAA.toInt()) }
-            spatialMults.forEach { layout.wrapped(indentX, it.first, contentW, 0xFFCC9999.toInt()) }
-            bandRule(layout)
-        }
-
-        // ---------- WHEN ----------
-        val timeStr = timeLine(SpawnPageModel.normalizeTime(spawn.timeRange))
-        val weatherStr = weatherLine(spawn)
-        val lightStr = SpawnPageModel.lightPhrase(spawn.minSkyLight, spawn.maxSkyLight, spawn.minLight, spawn.maxLight, spawn.canSeeSky)
-        val tempMults = mults.filter { !it.second }
-        val whenHas = timeStr != null || weatherStr != null || lightStr != null || spawn.moonPhase != null ||
-            spawn.isSlimeChunk == true || spawn.isFishing || tempMults.isNotEmpty()
-        if (whenHas) {
-            bandLabel(layout, "cobbledex-rei-emi-jei.spawn.band.when")
-            val tw = listOfNotNull(timeStr, weatherStr)
-            if (tw.isNotEmpty()) { layout.text(indentX, tw.joinToString("    "), 0xFFDDDDDD.toInt()); layout.line() }
-            lightStr?.let { layout.wrapped(indentX, it, contentW, 0xFFBBBBBB.toInt()) }
-            spawn.moonPhase?.let { layout.wrapped(indentX, tr("cobbledex-rei-emi-jei.spawn.cond.moon", formatMoonPhase(it)), contentW, 0xFFBBBBBB.toInt()) }
-            if (spawn.isSlimeChunk == true) layout.wrapped(indentX, tr("cobbledex-rei-emi-jei.spawn.slime_chunk"), contentW, 0xFFBBBBBB.toInt())
-            if (spawn.isFishing) fishingLines(spawn).forEach { layout.wrapped(indentX, it, contentW, 0xFFBBBBBB.toInt()) }
-            tempMults.forEach { layout.wrapped(indentX, it.first, contentW, 0xFFCC9999.toInt()) }
-            bandRule(layout)
-        }
-
-        // ---------- NEEDS ----------
-        if (chips.isNotEmpty()) {
-            bandLabel(layout, "cobbledex-rei-emi-jei.spawn.band.needs")
-            for (chip in chips) {
-                val cy = layout.y
-                val stack = chip.itemId?.let { resolveItemStack(it) }
-                if (stack != null && !stack.isEmpty) {
-                    itemSlots.add(ItemSlotDef(chip.itemId!!, PanelLayout.INDENT_X, cy - 3, SlotRole.DISPLAY, size = 16))
-                    layout.textAt(PanelLayout.INDENT_X + 18, cy, clipToWidth(font, chip.label, contentW - 18 - PanelLayout.INDENT_X), 0xFFCCCCCC.toInt())
-                } else {
-                    layout.textAt(PanelLayout.INDENT_X, cy, clipToWidth(font, chip.label, contentW - PanelLayout.INDENT_X), 0xFFCCCCCC.toInt())
-                }
-                layout.skipTo(cy + 18)
-            }
-            bandRule(layout)
-        }
-
-        // ---------- exclusions ----------
-        val exLines = buildExclusionLines(antiSplit.remaining)
-        if (exLines.isNotEmpty()) {
-            val full = "\u2716 " + exLines.joinToString(" \u00B7 ")
-            val exY = layout.y
-            layout.text(padding, clipToWidth(font, full, contentW), 0xFFAA7777.toInt())
-            layout.line()
-            if (font.width(full) > contentW) {
-                layout.addTooltipZone(padding, exY, contentW, PanelLayout.LINE_HEIGHT,
-                    exLines.map { Component.literal(it).withStyle { s -> s.withColor(0xEE8888) } })
-            }
-            bandRule(layout)
-        }
-
-        // ---------- footer ----------
-        if (spawnTotal > 1) {
-            layout.gap(1)
-            layout.textCentered(tr("cobbledex-rei-emi-jei.spawn.of_n", spawnIndex, spawnTotal), 0xFF888888.toInt())
-            layout.line()
-        }
-        layout.gap(padding)
-        return SpawnLayoutResult(layout, itemSlots, categoryLinks)
-    }
-
-    fun buildSpawnIndexLayout(data: SpawnIndexRecipeData): PanelLayout {
-        val font = Minecraft.getInstance().font
-        val padding = PanelLayout.PADDING
-        val titleX = PanelLayout.TEXT_START_X + 6   // clear of the sprite slot at (8, 3)
-        val total = data.rows.size + data.hiddenCount
-        val title = tr("cobbledex-rei-emi-jei.spawn.index.title", formatSpeciesName(data.speciesName), total)
-        val bucketColW = (data.rows.maxOfOrNull { font.width(bucketLabel(it.bucket).uppercase()) } ?: 40) + 8
-
-        val bestBiomeText = data.bestBiome
-            ?.takeIf { CobbleDexConfig.get().showBestBiome }
-            ?.let { tr("cobbledex-rei-emi-jei.spawn.index.best_biome", it) }
-
-        val width = computePanelWidth(
-            titleX + font.width(title) + padding,
-            padding + bucketColW + 160,
-            bestBiomeText?.let { padding + font.width(it) + padding } ?: 0,
-        )
-        val layout = PanelLayout(width)
-        val right = layout.right
-        val rowH = PanelLayout.LINE_HEIGHT + 1
-
-        layout.textAt(titleX, 6, title, 0xFFFFFFFF.toInt())
-        layout.fill(padding, 20, right, 21, DexColors.DIVIDER)
-        addSourceCaveat(layout, SpawnDataIndex.spawnSourceTier, width, headerHeight = 20)
-        layout.skipTo(25)
-
-        if (bestBiomeText != null) {
-            val by = layout.y
-            layout.text(padding, bestBiomeText, 0xFFCCA066.toInt())
-            layout.addTooltipZone(
-                padding, by, font.width(bestBiomeText), PanelLayout.LINE_HEIGHT,
-                listOf(
-                    Component.literal("§6★ §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title")),
-                    Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.biome_best.tooltip")),
-                ),
-            )
-            layout.gap(PanelLayout.LINE_HEIGHT + 2)
-        }
-
-        for (row in data.rows) {
-            val y = layout.y
-            layout.textAt(padding, y, bucketLabel(row.bucket).uppercase(), bucketColor(row.bucket))
-            val marks = timeLine(row.time) ?: ""
-            val marksW = if (marks.isEmpty()) 0 else font.width(marks) + 4
-            val locX = padding + bucketColW
-            val loc = buildString {
-                append(row.locator)
-                row.formNote?.let { append("  ("); append(it); append(")") }
-                if (row.pokeSnack) append("  · Poké Snack")
-            }
-            layout.clippedAt(locX, y, loc, (right - locX - marksW).coerceAtLeast(20), 0xFFDDDDDD.toInt())
-            if (marks.isNotEmpty()) layout.textRightAt(y, marks, 0xFFAAAAAA.toInt())
-            layout.skipTo(y + rowH)
-        }
-        if (data.hiddenCount > 0) {
-            layout.text(padding, tr("cobbledex-rei-emi-jei.spawn.more", data.hiddenCount), 0xFF9999AA.toInt())
-            layout.line()
-        }
-        layout.gap(padding)
-        return layout
-    }
 
     // --- Item resolution ---
 
@@ -2096,7 +1481,7 @@ object SpawnDisplayHelper {
         val biomeNames = herd.conditions.biomes.map { formatBiomeName(it) }.distinct()
         val where = herd.conditions.where
         if (where != null) {
-            whereLines(layout, where, herd.conditions, padding)
+            SpawnLayout.regionLines(layout, where, herd.conditions, padding)
         } else if (biomeNames.isNotEmpty()) {
             layout.wrappedCommas(padding, "" + biomeNames.joinToString(", "), right - padding, 0xFFCCA066.toInt())
         }

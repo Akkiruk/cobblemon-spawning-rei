@@ -149,7 +149,7 @@ class FormRouterTest {
     fun aSpawnOnItsOwnFormPageIsNotLabelledWithThatForm() {
         val routed = spawn("tauros", "paldean bull_breed=blaze").copy(onOwnFormPage = true)
 
-        assertEquals(emptyList(), SpawnDisplayHelper.mergeVariantSpawns(listOf(routed)).single().formVariants)
+        assertEquals(emptyList(), SpawnWays.mergeVariantSpawns(listOf(routed)).single().formVariants)
     }
 
     @Test

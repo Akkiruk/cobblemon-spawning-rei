@@ -20,4 +20,8 @@ object PlatformHelperImpl {
     @JvmStatic
     fun getLoadedMods(): Map<String, String> =
         ModList.get().mods.associate { it.modId to it.version.toString() }
+
+    @JvmStatic
+    fun getModName(modId: String): String? =
+        ModList.get().getModContainerById(modId).map { it.modInfo.displayName }.orElse(null)
 }

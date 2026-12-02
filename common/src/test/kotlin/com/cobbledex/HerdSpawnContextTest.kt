@@ -34,7 +34,7 @@ class HerdSpawnContextTest {
     @Test
     fun allHerdMembershipsCollapseToOneSpawnEntry() {
         val ctx = herd(member("girafarig"), member("farigiraf", HerdRole.LEADER, isAlpha = true))
-        val entries = SpawnDisplayHelper.buildSortedSpawns(
+        val entries = SpawnWays.sorted(
             listOf(
                 spawn(),                                                    // a normal spawn
                 spawn(ctx).copy(biomes = listOf("#cobblemon:is_savanna")),   // herd, one biome
@@ -92,7 +92,7 @@ class HerdSpawnContextTest {
 
     @Test
     fun herdAndNonHerdEntriesDoNotMerge() {
-        val merged = SpawnDisplayHelper.mergeVariantSpawns(
+        val merged = SpawnWays.mergeVariantSpawns(
             listOf(spawn(), spawn(herd(member("bulbasaur", HerdRole.LEADER))))
         )
         assertEquals(2, merged.size)

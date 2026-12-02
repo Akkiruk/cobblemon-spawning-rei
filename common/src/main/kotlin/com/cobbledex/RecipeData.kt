@@ -10,24 +10,16 @@ data class SpawnRecipeData(
     val spawnTotal: Int = 1,
 )
 
-/** The "N ways to spawn" summary shown as page 1 when a species has more than one spawn. */
-data class SpawnIndexRecipeData(
+/** One page of "where to find it": places grouped by region. Long lists run over several pages. */
+data class SpawnWhereRecipeData(
     val speciesName: String,
-    val rows: List<SpawnIndexRow>,
-    val hiddenCount: Int = 0,
-    /** Friendly name of the biome where this species has its best overall odds; null if unknown. */
+    val sections: List<SpawnPlaces.Section>,
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    /** Friendly name of the biome with the best odds overall; first page only. */
     val bestBiome: String? = null,
 )
 
-data class SpawnIndexRow(
-    val bucket: String,
-    val locator: String,
-    val time: SpawnPageModel.TimeLabel,
-    val pokeSnack: Boolean,
-    val herd: Boolean,
-    val fishing: Boolean = false,
-    val formNote: String? = null,
-)
 
 data class PokemonOverviewRecipeData(
     val projection: PokemonPageProjection,

@@ -4,21 +4,11 @@ import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 object SpawnPageBuilder {
-    fun sortedSpawns(spawns: List<SpawnInfo>): List<SpawnDisplayHelper.SortedSpawnEntry> =
-        SpawnDisplayHelper.buildSortedSpawns(spawns)
+    fun sortedSpawns(spawns: List<SpawnInfo>): List<SpawnWays.SortedSpawnEntry> = SpawnWays.sorted(spawns)
 
-    fun build(data: SpawnRecipeData): SpawnDisplayHelper.SpawnLayoutResult =
-        SpawnDisplayHelper.buildSpawnLayout(
-            data.speciesName,
-            data.spawn,
-            data.mergedFormVariants,
-            data.habitats,
-            data.spawnIndex,
-            data.spawnTotal,
-        )
+    fun build(data: SpawnRecipeData): SpawnLayout.SpawnLayoutResult = SpawnLayout.buildSpawnLayout(data)
 
-    fun buildIndex(data: SpawnIndexRecipeData): PanelLayout =
-        SpawnDisplayHelper.buildSpawnIndexLayout(data)
+    fun buildWhere(data: SpawnWhereRecipeData): PanelLayout = SpawnLayout.buildWhereLayout(data)
 }
 
 object EvolutionPageBuilder {

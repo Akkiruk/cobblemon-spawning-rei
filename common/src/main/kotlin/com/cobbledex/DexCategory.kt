@@ -263,32 +263,19 @@ object SpawnDex : DexCategory {
     override val icon: Item = Items.GRASS_BLOCK
     override fun isEnabled(config: CobbleDexConfig) = true
 
-    override fun buildAllRecipes(): List<RecipeHandle> {
-        val all = mutableListOf<RecipeHandle>()
-        for ((species, spawns) in SpawnDataIndex.spawnsBySpecies) {
-            if (!SpawnDataIndex.shouldSurfaceSpecies(species)) continue
-            if (spawns.isEmpty()) continue
-            all.addAll(recipesFor(species, spawns))
-        }
-        return all
-    }
+    override fun buildAllRecipes(): List<RecipeHandle> =
+        SpawnDataIndex.spawnsBySpecies.keys.flatMap { buildRecipesFor(it) }
 
     override fun buildRecipesFor(species: String): List<RecipeHandle> {
         if (!SpawnDataIndex.shouldSurfaceSpecies(species)) return emptyList()
         val spawns = SpawnDataIndex.getSpawnsFor(species)
         if (spawns.isEmpty()) return emptyList()
-        return recipesFor(species, spawns)
-    }
-
-    private fun recipesFor(species: String, spawns: List<SpawnInfo>): List<RecipeHandle> {
-        val handles = mutableListOf<RecipeHandle>()
-        RecipeBuilder.buildSpawnIndex(species, spawns)?.let { handles.add(indexHandle(it)) }
-        handles.addAll(RecipeBuilder.buildSpawnRecipes(species, spawns).map(::toHandle))
-        return handles
+        val pages = RecipeBuilder.buildSpawnPages(species, spawns)
+        return pages.where.map(::whereHandle) + pages.ways.map(::toHandle)
     }
 
     private fun toHandle(d: SpawnRecipeData): RecipeHandle {
-        var result: SpawnDisplayHelper.SpawnLayoutResult? = null
+        var result: SpawnLayout.SpawnLayoutResult? = null
         fun res() = result ?: SpawnPageBuilder.build(d).also { result = it }
         return RecipeHandle(
             recipeIdPath = "spawn/${sanitizePath(d.speciesName)}/${sanitizePath(d.spawn.bucket)}/${d.spawnIndex}",
@@ -302,24 +289,22 @@ object SpawnDex : DexCategory {
                     categoryLinks = res().categoryLinks,
                 )
             },
-            // Unlike Evolution/Obtainment below, SpawnInfo only carries raw identifiers (e.g.
-            // "minecraft:plains") - the display text is translated later in SpawnDisplayHelper, which
-            // sizeHint deliberately avoids calling here (that's real per-handle tr() cost, the same
-            // class of thing this whole change is trying to cut). Identifier length is a looser proxy
-            // for eventual display-name length than Evolution/Obtainment's already-resolved text, so
-            // this category leans on CategorySizer's SIZE_CANDIDATES margin more than exact ranking.
+            // Raw ids, not the translated text: a loose proxy, but translating here for every handle
+            // costs more than CategorySizer's candidate margin does.
             sizeHint = d.spawn.biomes.sumOf { it.length } + d.spawn.structures.sumOf { it.length } +
                 d.spawn.dimensions.sumOf { it.length } + d.habitats.size * 24 +
                 d.mergedFormVariants.sumOf { it.length },
         )
     }
 
-    private fun indexHandle(d: SpawnIndexRecipeData) = RecipeHandle(
-        recipeIdPath = "spawn/${sanitizePath(d.speciesName)}/index",
+    // The first page keeps the old index id so bookmarks still land on it.
+    private fun whereHandle(d: SpawnWhereRecipeData) = RecipeHandle(
+        recipeIdPath = "spawn/${sanitizePath(d.speciesName)}/index" + if (d.page > 0) "_${d.page + 1}" else "",
         inputSpecies = emptyList(),
         outputSpecies = listOf(d.speciesName),
-        layoutFactory = { SpawnPageBuilder.buildIndex(d) },
+        layoutFactory = { SpawnPageBuilder.buildWhere(d) },
         _slots = { RecipeHandle.Slots(pokemon = listOf(pokemonInput(d.speciesName))) },
+        sizeHint = d.sections.sumOf { s -> s.rows.sumOf { 24 + it.place.name.length } },
     )
 }
 

@@ -1,0 +1,241 @@
+package com.cobbledex
+
+/**
+ * Turns spawns into places a player can go look for, each filed under a region heading.
+ *
+ * Nothing here knows any pack. A biome id with a folder (`ns:region/place`) files under its region,
+ * named by the `biome.<ns>.<region>` lang key; one without a folder files under the mod that adds it.
+ * Biome tags are opened up through [Lookup] when every biome in them is that kind of foldered place,
+ * otherwise they stay a biome type like "Forest".
+ *
+ * On a world split into regions ([SpawnWhere] set by [SpawnRules]) the regions' own places and levels
+ * are used instead, since they say exactly where it can turn up.
+ */
+object SpawnPlaces {
+    interface Lookup {
+        /** Biome ids in a biome tag, or null when there is nothing to read them from yet. */
+        fun tagMembers(tag: String): List<String>?
+        fun modName(namespace: String): String?
+    }
+
+    enum class Kind { REGION, MOD, TYPE, STRUCTURE, DIMENSION, HABITAT, OTHER }
+
+    data class Place(
+        val key: String,
+        val region: String,
+        val name: String,
+        val kind: Kind,
+        /** The spawn's own token this place came from, before any tag was opened up. */
+        val source: String,
+        /** Concrete biomes behind it, when known. */
+        val biomes: List<String> = emptyList(),
+        /** The levels you meet it at in this place, when the region says. */
+        val levels: String? = null,
+        /** The region says it's much more common here. */
+        val often: Boolean = false,
+        /** What the region says about this place: hidden spots, deeper in only, its own weather. */
+        val notes: List<String> = emptyList(),
+    )
+
+    /** One way to meet the species at one place. */
+    data class Visit(
+        val way: Int,
+        val bucket: String?,
+        val weight: Float,
+        val levels: String?,
+        val hints: List<String>,
+    )
+
+    data class Row(val place: Place, val visits: List<Visit>, val best: Boolean = false) {
+        val ways: List<Int> get() = visits.map { it.way }.distinct().sorted()
+        val levels: String? get() = mergeLevels(visits.mapNotNull { it.levels })
+        val bucket: String? get() = visits.filter { it.bucket != null }.minByOrNull { SpawnWays.bucketSortOrder(it.bucket!!) }?.bucket
+
+        /** Hints every visit here shares; anything that differs between them is left to the tooltip. */
+        val hints: List<String>
+            get() = visits.first().hints.filter { h -> visits.all { h in it.hints } }
+
+        val rank: Double
+            get() = (bucket?.let { SpawnWays.bucketSortOrder(it) } ?: 99) - (visits.maxOf { it.weight } / 10_000.0)
+    }
+
+    data class Section(val heading: String, val rows: List<Row>)
+
+    /** Folders deeper than this many places in one region read better as "All of <region>". */
+    private const val MAX_OPENED = 8
+
+    fun placesFor(token: String, lookup: Lookup): List<Place> {
+        val clean = token.removePrefix("#")
+        return when (SpawnPageModel.classifyBiome(token)) {
+            SpawnPageModel.BiomeClass.DIMENSION -> listOf(dimensionPlace(SpawnPageModel.dimensionLabelFor(token), token))
+            SpawnPageModel.BiomeClass.CONCRETE -> listOf(biomePlace(clean, token, lookup))
+            SpawnPageModel.BiomeClass.CLIMATE -> {
+                val members = lookup.tagMembers(token).orEmpty().distinct()
+                if (members.isEmpty() || !members.all { hasFolder(it) }) return listOf(typePlace(token))
+                // A place's sub-areas (power_plant/lake under power_plant) are part of it, not places of their own.
+                val tops = members.filter { m -> members.none { o -> o != m && m.startsWith("$o/") } }
+                val regions = tops.map { regionOf(it, lookup) }.distinct()
+                if (tops.size > MAX_OPENED) {
+                    if (regions.size != 1) return listOf(typePlace(token))
+                    return listOf(Place("r:${regions[0]}", regions[0], tr("cobbledex-rei-emi-jei.spawn.where.all_of", regions[0]), Kind.REGION, token, members))
+                }
+                tops.map { top ->
+                    biomePlace(top, token, lookup).copy(biomes = members.filter { it == top || it.startsWith("$top/") })
+                }
+            }
+        }
+    }
+
+    /** Where one spawn happens, as places. Never empty. */
+    fun placesFor(spawn: SpawnInfo, lookup: Lookup): List<Place> {
+        spawn.where?.let { where -> regionPlaces(where).takeIf { it.isNotEmpty() }?.let { return it } }
+        if (spawn.structures.isNotEmpty()) return spawn.structures.map { structurePlace(it, lookup) }.distinctBy { it.key }
+        val split = SpawnPageModel.splitBiomes(spawn.biomes)
+        if (split.climateOrConcrete.isNotEmpty()) {
+            return split.climateOrConcrete.flatMap { placesFor(it, lookup) }.distinctBy { it.key }
+        }
+        if (split.dimensions.isNotEmpty()) return split.dimensions.map { dimensionPlace(it, it) }
+        val dims = spawn.dimensions.filterNot { it.contains("overworld") }
+        if (dims.isNotEmpty()) return dims.map { dimensionPlace(SpawnDisplayHelper.formatDimension(it), it) }
+        spawn.habitat?.let { h ->
+            return listOf(Place("h:${h.habitatNameKey}", tr("cobbledex-rei-emi-jei.spawn.where.habitats"), h.habitatName, Kind.HABITAT, h.habitatNameKey))
+        }
+        return listOf(dimensionPlace(null, "overworld"))
+    }
+
+    /** The region's named places, then the rest of its land where the spawn's biomes reach. */
+    fun regionPlaces(where: SpawnWhere): List<Place> = where.regions.flatMap { r ->
+        r.places.map { p ->
+            val notes = listOfNotNull(
+                tr("cobbledex-rei-emi-jei.spawn.where.spots").takeIf { p.spots },
+                tr("cobbledex-rei-emi-jei.spawn.where.late").takeIf { p.late },
+                p.sky?.let { tr("cobbledex-rei-emi-jei.spawn.where.sky_$it") },
+            )
+            Place("p:${r.id}/${p.name}", r.displayName, p.name, Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
+        } + listOfNotNull(
+            if (r.other) Place("o:${r.id}", r.displayName, r.otherName, Kind.REGION, "", levels = rangeText(r.otherLevels)) else null
+        )
+    }
+
+    private fun hasFolder(id: String) = '/' in id.substringAfter(':')
+
+    private fun regionOf(id: String, lookup: Lookup): String {
+        val ns = id.substringBefore(':', "minecraft")
+        val path = id.substringAfter(':')
+        if ('/' !in path) return lookup.modName(ns) ?: titleCase(ns)
+        val region = path.substringBefore('/')
+        return translated("biome.$ns.$region") ?: titleCase(region)
+    }
+
+    private fun biomePlace(id: String, source: String, lookup: Lookup) = Place(
+        "b:$id", regionOf(id, lookup), formatBiomeName(id),
+        if (hasFolder(id)) Kind.REGION else Kind.MOD, source, listOf(id),
+    )
+
+    private fun typePlace(tag: String) =
+        Place("t:$tag", tr("cobbledex-rei-emi-jei.spawn.where.biome_types"), formatBiomeName(tag), Kind.TYPE, tag)
+
+    private fun structurePlace(id: String, lookup: Lookup) =
+        Place("s:$id", regionOf(id.removePrefix("#"), lookup), formatStructureName(id), Kind.STRUCTURE, id)
+
+    private fun dimensionPlace(label: String?, source: String): Place {
+        val dim = label ?: tr("cobbledex-rei-emi-jei.spawn.dim.overworld")
+        return Place("d:$dim", dim.replaceFirstChar { it.uppercase() }, tr("cobbledex-rei-emi-jei.spawn.anywhere"), Kind.DIMENSION, source)
+    }
+
+    private fun translated(key: String): String? = tr(key).takeIf { it != key }
+
+    /** Short plain-language notes for a where-page row: when, how, and what kind of spot. */
+    fun hintsFor(s: SpawnInfo): List<String> = buildList {
+        when (SpawnPageModel.normalizeTime(s.timeRange)) {
+            SpawnPageModel.TimeLabel.DAY -> add(tr("cobbledex-rei-emi-jei.spawn.hint.day"))
+            SpawnPageModel.TimeLabel.NIGHT -> add(tr("cobbledex-rei-emi-jei.spawn.hint.night"))
+            SpawnPageModel.TimeLabel.DAWN -> add(tr("cobbledex-rei-emi-jei.spawn.hint.dawn"))
+            SpawnPageModel.TimeLabel.DUSK -> add(tr("cobbledex-rei-emi-jei.spawn.hint.dusk"))
+            SpawnPageModel.TimeLabel.ODD -> add(tr("cobbledex-rei-emi-jei.spawn.hint.some_times"))
+            SpawnPageModel.TimeLabel.ANY -> {}
+        }
+        when {
+            s.weather.isThundering == true -> add(tr("cobbledex-rei-emi-jei.spawn.hint.thunder"))
+            s.weather.isRaining == true -> add(tr("cobbledex-rei-emi-jei.spawn.hint.rain"))
+            s.weather.isRaining == false -> add(tr("cobbledex-rei-emi-jei.spawn.hint.clear"))
+        }
+        if (s.isFishing) add(tr("cobbledex-rei-emi-jei.spawn.hint.fishing"))
+        when (s.context.lowercase()) {
+            "submerged" -> add(tr("cobbledex-rei-emi-jei.spawn.hint.underwater"))
+            "surface" -> add(tr("cobbledex-rei-emi-jei.spawn.hint.surface"))
+            "seafloor" -> add(tr("cobbledex-rei-emi-jei.spawn.hint.seafloor"))
+        }
+        if (s.fluid?.contains("lava") == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.lava"))
+        s.herd?.let { add(tr("cobbledex-rei-emi-jei.spawn.hint.herd", it.maxHerdSize)) }
+        SpawnPageModel.lightPhrase(s.minSkyLight, s.maxSkyLight, s.minLight, s.maxLight, s.canSeeSky)?.let { add(it) }
+        s.moonPhase?.let { add(tr("cobbledex-rei-emi-jei.spawn.cond.moon", formatMoonPhase(it))) }
+        if (s.isPokeSnack == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.snack"))
+        if (s.isSlimeChunk == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.slime"))
+    }
+
+    /**
+     * The where-page for a species: one row per place, grouped by region, best odds first.
+     */
+    fun sections(
+        ways: List<SpawnWays.SortedSpawnEntry>,
+        lookup: Lookup,
+        bestToken: String? = null,
+    ): List<Section> {
+        val visits = LinkedHashMap<String, Pair<Place, MutableList<Visit>>>()
+        fun add(place: Place, visit: Visit) {
+            visits.getOrPut(place.key) { place to mutableListOf() }.second.add(visit)
+        }
+        for (way in ways) {
+            for (s in way.sources.ifEmpty { listOf(way.spawn) }) {
+                val hints = hintsFor(s)
+                for (place in placesFor(s, lookup)) {
+                    add(place, Visit(way.overallIndex, s.bucket, s.weight, place.levels ?: s.levelRange.ifBlank { null }, hints + place.notes))
+                }
+            }
+        }
+
+        val rows = visits.values.map { (place, list) ->
+            Row(place, list.distinct(), best = place.often || (bestToken != null && place.source == bestToken))
+        }
+        return rows.groupBy { it.place.region }
+            .map { (heading, inRegion) -> Section(heading, inRegion.sortedWith(rowOrder)) }
+            .sortedWith(compareBy<Section> { s -> s.rows.minOf { it.rank } }.thenBy { it.heading })
+    }
+
+    private val rowOrder = compareByDescending<Row> { it.best }.thenBy { it.rank }.thenBy { it.place.name }
+
+    /** Splits sections into pages of at most [maxLines] lines, repeating a heading on the page it continues on. */
+    fun paginate(sections: List<Section>, maxLines: Int, linesFor: (Row) -> Int): List<List<Section>> {
+        val pages = mutableListOf<List<Section>>()
+        var page = mutableListOf<Section>()
+        var used = 0
+        for (section in sections) {
+            var chunk = mutableListOf<Row>()
+            for (row in section.rows) {
+                if (used > 0 && used + linesFor(row) + (if (chunk.isEmpty()) 1 else 0) > maxLines) {
+                    if (chunk.isNotEmpty()) page.add(Section(section.heading, chunk))
+                    pages.add(page)
+                    page = mutableListOf()
+                    chunk = mutableListOf()
+                    used = 0
+                }
+                used += linesFor(row) + if (chunk.isEmpty()) 1 else 0
+                chunk.add(row)
+            }
+            if (chunk.isNotEmpty()) page.add(Section(section.heading, chunk))
+        }
+        if (page.isNotEmpty()) pages.add(page)
+        return pages
+    }
+
+    /** "5-20" from "5-10", "12-20"; anything that isn't a number range is kept as written. */
+    fun mergeLevels(ranges: List<String>): String? {
+        if (ranges.isEmpty()) return null
+        val ends = ranges.map { r -> r.split("-").map { it.trim().toIntOrNull() } }
+        if (ends.any { e -> e.isEmpty() || e.size > 2 || e.any { it == null } }) return ranges.first()
+        val lo = ends.minOf { it.first()!! }
+        val hi = ends.maxOf { it.last()!! }
+        return if (lo == hi) "$lo" else "$lo-$hi"
+    }
+}

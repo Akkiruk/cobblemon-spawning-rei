@@ -19,4 +19,8 @@ object PlatformHelperImpl {
     @JvmStatic
     fun getLoadedMods(): Map<String, String> =
         FabricLoader.getInstance().allMods.associate { it.metadata.id to it.metadata.version.friendlyString }
+
+    @JvmStatic
+    fun getModName(modId: String): String? =
+        FabricLoader.getInstance().getModContainer(modId).map { it.metadata.name }.orElse(null)
 }

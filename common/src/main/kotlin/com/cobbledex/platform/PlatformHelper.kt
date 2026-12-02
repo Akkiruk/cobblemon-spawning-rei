@@ -29,4 +29,11 @@ object PlatformHelper {
     fun getLoadedMods(): Map<String, String> {
         throw AssertionError("Expected platform implementation")
     }
+
+    /** A mod's display name ("Terralith"), or null when no loaded mod has that id. */
+    @JvmStatic
+    @ExpectPlatform
+    fun getModName(modId: String): String? {
+        throw AssertionError("Expected platform implementation")
+    }
 }

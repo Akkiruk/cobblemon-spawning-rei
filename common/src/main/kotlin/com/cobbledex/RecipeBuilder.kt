@@ -45,55 +45,33 @@ object RecipeBuilder {
     fun buildOverviewFor(speciesName: String): PokemonOverviewRecipeData? =
         PageProjectionBuilder.pokemon(speciesName)?.let { PokemonOverviewRecipeData(it) }
 
-    fun buildSpawnRecipes(species: String, spawns: List<SpawnInfo>): List<SpawnRecipeData> {
-        return SpawnPageBuilder.sortedSpawns(spawns).mapNotNull { entry ->
-            try {
-                SpawnRecipeData(
-                    species, entry.spawn, entry.formVariants, entry.habitats,
-                    entry.overallIndex, entry.overallTotal,
-                )
-            } catch (e: Exception) {
-                DebugLog.once("recipe-spawn-$species-${entry.spawn.id}") { "Failed: ${e.message}" }
-                null
-            }
-        }
-    }
-
-    private const val SPAWN_INDEX_MAX_ROWS = 20
+    class SpawnPages(val where: List<SpawnWhereRecipeData>, val ways: List<SpawnRecipeData>)
 
     /**
-     * The "N ways to spawn" summary; null when the species has one spawn (or none). Rows are 1:1 with
-     * the detail pages that follow it (same order), because both come from [SpawnPageBuilder.sortedSpawns].
+     * Everything on a species' spawn tab: the where-to-find-it pages, then one page per way. Ways are
+     * numbered in page order and the where-page refers to them by number.
      */
-    fun buildSpawnIndex(species: String, spawns: List<SpawnInfo>): SpawnIndexRecipeData? {
+    fun buildSpawnPages(species: String, spawns: List<SpawnInfo>): SpawnPages {
         val entries = SpawnPageBuilder.sortedSpawns(spawns)
-        if (entries.size < 2) return null
+        val ways = entries.map { e ->
+            SpawnRecipeData(species, e.spawn, e.formVariants, e.habitats, e.overallIndex, entries.size)
+        }
 
-        val rows = entries.map { e ->
-            SpawnIndexRow(
-                bucket = e.spawn.bucket,
-                locator = when {
-                    e.spawn.herd != null -> tr("cobbledex-rei-emi-jei.spawn.index.herd_row")
-                    e.habitats.isNotEmpty() && e.spawn.biomes.isEmpty() ->
-                        e.habitats.first().habitatName + (if (e.habitats.size > 1) " +${e.habitats.size - 1}" else "")
-                    else -> SpawnPageModel.locatorFor(e.spawn)
-                },
-                time = SpawnPageModel.normalizeTime(e.spawn.timeRange),
-                pokeSnack = e.spawn.isPokeSnack == true,
-                herd = e.spawn.herd != null,
-                fishing = e.spawn.isFishing,
-                formNote = summarizeForms(e.formVariants),
+        // with region places the star marks where it's much more common instead
+        val best = SpawnDataIndex.headlineSpawnBiome(entries.map { it.spawn })
+            ?.takeIf { CobbleDexConfig.get().showBestBiome && entries.none { e -> e.spawn.where != null } }
+        val sections = SpawnPlaces.sections(entries, ClientPlaces, best)
+        // A single place says nothing the one detail page doesn't.
+        if (sections.sumOf { it.rows.size } < 2) return SpawnPages(emptyList(), ways)
+
+        val pages = SpawnPlaces.paginate(sections, SpawnLayout.WHERE_PAGE_LINES, SpawnLayout::rowLines)
+        val where = pages.mapIndexed { i, page ->
+            SpawnWhereRecipeData(
+                species, page, i, pages.size,
+                bestBiome = if (i == 0) best?.let { formatBiomeName(it) } else null,
             )
         }
-        val shown = rows.take(SPAWN_INDEX_MAX_ROWS)
-        val bestBiome = SpawnDataIndex.headlineSpawnBiome(entries.map { it.spawn })?.takeIf { entries.none { e -> e.spawn.where != null } }?.let { formatBiomeName(it) }
-        return SpawnIndexRecipeData(species, shown, hiddenCount = rows.size - shown.size, bestBiome = bestBiome)
-    }
-
-    private fun summarizeForms(variants: List<String>): String? = when {
-        variants.isEmpty() -> null
-        variants.size > 3 -> "${variants.size} forms"
-        else -> variants.joinToString(", ")
+        return SpawnPages(where, ways)
     }
 
     fun buildAllEvolutionRecipes(

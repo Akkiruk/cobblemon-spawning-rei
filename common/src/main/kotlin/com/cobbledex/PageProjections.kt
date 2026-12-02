@@ -4,7 +4,7 @@ data class PokemonPageProjection(
     val speciesName: String,
     val info: EvolutionDataLoader.SpeciesBasicInfo?,
     val spawns: List<SpawnInfo>,
-    val sortedSpawns: List<SpawnDisplayHelper.SortedSpawnEntry>,
+    val sortedSpawns: List<SpawnWays.SortedSpawnEntry>,
     val specialObtainments: List<ObtainmentInfo>,
     val fossils: List<FossilCombo>,
     val evolutionsFrom: List<EvolutionInfo>,

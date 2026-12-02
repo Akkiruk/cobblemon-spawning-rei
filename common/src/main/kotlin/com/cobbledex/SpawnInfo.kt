@@ -371,14 +371,10 @@ fun formatBlockName(id: String): String {
     return titleCase(path.replace("_", " "))
 }
 
-/**
- * Translate a structure ID. Uses our own translation keys first,
- * then Minecraft's structure translation keys, then falls back to titleCase.
- */
+/** Our own lang key for the structure, else its id in title case. Minecraft has no names for structures. */
 fun formatStructureName(id: String): String {
     val cleaned = id.removePrefix("#")
     val path = stripNamespace(cleaned).replace("/", "_")
-    // Try our own translation key
     val ourKey = "cobbledex-rei-emi-jei.structure.$path"
     val ourTranslated = tr(ourKey)
     if (ourTranslated != ourKey) return ourTranslated
@@ -466,12 +462,16 @@ fun formatBiomeName(id: String): String {
     REGIONAL_EVOLUTION_BIOME.find(id.lowercase())?.let {
         return tr("cobbledex-rei-emi-jei.biome.regional", titleCase(it.groupValues[1]))
     }
-    val cleaned = stripNamespace(id)
-        .split("/")
-        .joinToString("_") { it.removePrefix("is_").removePrefix("has_") }
-    val key = "cobbledex-rei-emi-jei.biome.${cleaned.lowercase()}"
+    if (!id.startsWith("#")) {
+        // The biome's own name, from whichever mod adds it (biome.terralith.yellowstone).
+        val key = "biome.${id.substringBefore(':', "minecraft")}.${stripNamespace(id).replace('/', '.')}"
+        tr(key).let { if (it != key) return it }
+    }
+    val parts = stripNamespace(id).split("/").map { it.removePrefix("is_").removePrefix("has_") }
+    val key = "cobbledex-rei-emi-jei.biome.${parts.joinToString("_").lowercase()}"
     val translated = tr(key)
-    return if (translated != key) translated else titleCase(cleaned)
+    // For a deep path like place/kanto/power_plant the last folder is the actual name.
+    return if (translated != key) translated else titleCase(parts.last())
 }
 
 private val REGIONAL_EVOLUTION_BIOME = Regex("evolution/regional/.*_([a-z]+)biome$")
