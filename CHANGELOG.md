@@ -2,6 +2,19 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.2] - 2026-12-01
+
+The Spawn tab should make sense now even if you've never touched Cobblemon before.
+
+### Spawns
+- The first page is "Where to find" the Pokémon. Every place gets its own row under its region (or the mod that adds it), best odds at the top. Each row shows how rare it is there, the levels, and small notes like "At night", "When it rains" or "Fishing with a rod".
+- On worlds split into regions those rows are the region's own places with their levels, and the star from 2.33.1 shows up there too.
+- Rows end with a number like #3. That's the page further along with everything about that spawn, and those pages say "Way 3 of 7" at the bottom. Hover a row for the full rundown.
+- Pokémon that turn up in 40 places don't get one giant wall anymore. The list runs over a few pages and keeps its region headings.
+- Biomes from mods that put them in region folders, like `mod:region/place`, get named and grouped by region even without a region mod, instead of showing as "Place Region Spot". Biome tags full of those places get opened up into the actual places.
+- The detail pages list their biomes by region too, and read in plain words: Where, When, What it needs. "Not at Night" instead of "Time: NOT Night", that kind of thing.
+- Biomes use their own in-game names, so they follow your language.
+
 ## [2.33.1] - 2026-11-28
 
 ### Spawns
