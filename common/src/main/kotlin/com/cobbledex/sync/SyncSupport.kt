@@ -162,10 +162,17 @@ object PayloadWriter {
                     } catch (_: Exception) {
                         null
                     }
-                    if (parsed == null || !parsed.isJsonObject) { invalid++; continue }
-                    if (exclude(f, parsed.asJsonObject)) { skipped++; continue }
+                    // special_obtainment files may be a bare array of entries; the document only holds objects.
+                    val obj = when {
+                        parsed == null -> null
+                        parsed.isJsonObject -> parsed.asJsonObject
+                        parsed.isJsonArray && category == "special_obtainment" -> JsonObject().also { it.add("entries", parsed) }
+                        else -> null
+                    }
+                    if (obj == null) { invalid++; continue }
+                    if (exclude(f, obj)) { skipped++; continue }
                     w.name(f.id)
-                    gson.toJson(parsed, w)
+                    gson.toJson(obj, w)
                     written++
                     if (category == "species") origin(f)?.let { origins[f.id] = it }
                 }
@@ -224,8 +231,10 @@ object OverlayDecoder {
             val cats = LinkedHashMap<String, Map<String, JsonObject>>()
             val categories = root.getAsJsonObject("categories")
             for (category in SyncProtocol.CATEGORIES) {
+                // Left out entirely when the server predates the folder, so the client keeps its own copy.
+                val found = categories.getAsJsonObject(category) ?: continue
                 val entries = LinkedHashMap<String, JsonObject>()
-                categories.getAsJsonObject(category)?.entrySet()?.forEach { (id, v) ->
+                found.entrySet().forEach { (id, v) ->
                     if (v.isJsonObject) entries[id] = v.asJsonObject
                 }
                 cats[category] = entries

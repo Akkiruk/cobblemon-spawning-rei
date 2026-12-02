@@ -1,7 +1,6 @@
 package com.cobbledex
 
 import com.cobbledex.sync.ServerOverlay
-import com.cobbledex.sync.SyncProtocol
 import com.cobbledex.sync.WorldFacts
 import com.google.gson.JsonObject
 
@@ -23,8 +22,8 @@ object ServerDataView {
 
     fun isActive(): Boolean = overlay != null
 
-    /** True when [category] is read from the server instead of this client's own packs. */
-    fun mirrors(category: String): Boolean = overlay != null && category in SyncProtocol.CATEGORIES
+    /** True when [category] is read from the server instead of this client's own packs. An older server may not send every one. */
+    fun mirrors(category: String): Boolean = overlay?.categories?.containsKey(category) == true
 
     /** The server's files for [category], by `namespace:path` id. */
     fun files(category: String): Map<String, JsonObject> = overlay?.categories?.get(category).orEmpty()

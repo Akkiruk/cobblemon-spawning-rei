@@ -103,8 +103,11 @@ Raw deflate of one UTF-8 JSON document, rejected above 32 MB inflated:
     "species_additions":    { ... },
     "spawn_pool_world":     { "<ns>:<path>": { full spawn JSON } },
     "spawn_detail_presets": { ... },
-    "habitat_pools":        { ... } } }
+    "habitat_pools":        { ... },
+    "special_obtainment":   { ... } } }
 ```
+
+`special_obtainment` was added later without a new protocol version. An older client skips a folder it doesn't know, and a newer client treats a folder missing from the document (an older server) as not mirrored, so it keeps reading its own copy. A bare-array `special_obtainment` file is sent as `{ "entries": [...] }`.
 
 Keyed by resource path, so the client replaces the same key from its own files. Server data is authoritative for the keys it sends. Keys it does not send stay as they are locally.
 
