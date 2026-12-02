@@ -141,9 +141,10 @@ class SpawnPlacesTest {
     }
 
     @Test fun longListsPageWithTheHeadingRepeated() {
-        // 30 places that each need something different, so none of them fold together
-        val ways = SpawnWays.sorted((1..30).map { spawn(listOf("ct:kanto/spot_$it"), weight = it.toFloat(), id = "s$it").copy(minY = it) })
-        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
+        val rows = (1..30).map { i ->
+            SpawnPlaces.Row(SpawnPlaces.Place("b:$i", "Kanto", "Spot $i", SpawnPlaces.Kind.REGION, ""), listOf(SpawnPlaces.Visit(1, "common", null, 1f, null, emptyList())))
+        }
+        val sections = listOf(SpawnPlaces.Section("Kanto", rows))
         val pages = SpawnPlaces.paginate(sections, maxLines = 12) { 1 }
         assertEquals(3, pages.size)
         assertTrue(pages.all { page -> page.first().heading == "Kanto" })
@@ -180,7 +181,7 @@ class SpawnPlacesTest {
         ))
         val s = spawn(listOf("#ct:place/kanto/power_plant")).copy(where = where, levelRange = "12-34")
         val rows = SpawnPlaces.sections(SpawnWays.sorted(listOf(s)), emptyList(), null, ct).single().rows
-        assertEquals(listOf("Old Mill", "Deep Cave", "cobbledex-rei-emi-jei.spawn.where.outer"), rows.map { it.place.name })
+        assertEquals(listOf("Old Mill", "Deep Cave", "Cobbledex-rei-emi-jei.spawn.where.outer"), rows.map { it.place.name })
         assertTrue(rows.all { it.place.region == "Northland" })
         assertEquals("12-18", rows[0].levels)
         assertTrue(rows[0].best, "much more common there gets the star")
@@ -241,7 +242,7 @@ class SpawnPlacesTest {
         assertEquals(1, hoenn.size, "68 places and the outer land fold into one row")
         assertEquals(69, hoenn.single().members.size)
         assertEquals("cobbledex-rei-emi-jei.spawn.where.places_in", hoenn.single().place.name)
-        assertEquals(listOf("hoenn place 5"), hoenn.single().members.filter { it.best }.map { it.place.name })
+        assertEquals(listOf("Hoenn place 5"), hoenn.single().members.filter { it.best }.map { it.place.name })
         assertEquals(4, sections[2].rows.size, "a region with few places keeps them all")
         assertEquals(1, sections[3].rows.size)
         assertTrue(sections[3].rows.single().place.name.contains("Endgame, "))
@@ -286,5 +287,36 @@ class SpawnPlacesTest {
         val rows = SpawnPlaces.sections(ways, listOf(gift), 2, ct).single().rows
         assertEquals("gift", rows.first().special)
         assertNull(SpawnPlaces.sharedBucket(SpawnPlaces.sections(ways, listOf(gift), 2, ct)))
+    }
+
+    @Test fun waysThatReadTheSameFoldTogether() {
+        val ways = SpawnWays.sorted(listOf(
+            spawn((1..5).map { "ct:johto/spot_$it" }, weight = 5f, id = "a"),
+            spawn((6..10).map { "ct:johto/spot_$it" }, weight = 2f, level = "20-30", id = "b").copy(minY = 40),
+        ))
+        val row = SpawnPlaces.sections(ways, emptyList(), null, ct).single().rows.single()
+        assertEquals(10, row.members.size)
+        assertEquals(listOf(1, 2), row.ways)
+    }
+
+    @Test fun aHabitatSaysSoEvenAnywhereIn() {
+        val where = SpawnWhere(listOf(region("endgame", 0, other = true), region("kanto", 0, other = true)))
+        val habitat = HabitatContext("x.flowerbed_clearing_name", "1-7", 7, 8)
+        val s = regionSpawn(where, id = "h").copy(habitat = habitat)
+        val row = SpawnPlaces.sections(SpawnWays.sorted(listOf(s)), emptyList(), null, ct).single().rows.first()
+        assertTrue("cobbledex-rei-emi-jei.spawn.hint.habitat" in row.hints)
+        assertTrue("cobbledex-rei-emi-jei.spawn.hint.habitat_days" in row.hints)
+    }
+
+    @Test fun lowercaseNamesFromDataGetACapital() {
+        val where = SpawnWhere(listOf(RegionWhere("k", "kanto", listOf(PlaceHit("old mill", 1..2)), other = true, otherLevels = 3..4)))
+        val names = SpawnPlaces.regionPlaces(where).map { it.region to it.name }
+        assertEquals(listOf("Kanto" to "Old mill", "Kanto" to "Cobbledex-rei-emi-jei.spawn.where.outer"), names)
+    }
+
+    @Test fun neededBlocksShowAsAHint() {
+        val hints = SpawnPlaces.hintsFor(spawn().copy(neededNearbyBlocks = listOf("minecraft:lightning_rod"), minSkyLight = 8))
+        assertTrue(hints.any { it.startsWith("Cobbledex-rei-emi-jei.spawn.needs.near") })
+        assertTrue("cobbledex-rei-emi-jei.spawn.light.open_sky" in hints)
     }
 }

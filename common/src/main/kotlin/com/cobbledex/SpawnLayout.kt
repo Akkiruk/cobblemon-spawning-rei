@@ -256,7 +256,7 @@ object SpawnLayout {
         if (other.isEmpty()) return
         val levels = other.map { it.otherLevels }
         layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.also_in"), width, REGION_COLOR)
-        layout.wrappedCommas(x + 6, other.joinToString(", ") { it.otherName }, width - 6, PLACE_COLOR)
+        layout.wrappedCommas(x + 6, other.joinToString(", ") { SpawnPlaces.capital(it.otherName) }, width - 6, PLACE_COLOR)
         layout.wrapped(x + 6, levelText(rangeText(levels.minOf { it.first }..levels.maxOf { it.last })), width - 6, LEVEL_COLOR)
         // tags that are just the named places say nothing about the land out there
         val biomes = SpawnPageModel.splitBiomes(spawn.biomes).climateOrConcrete.flatMap { SpawnPlaces.placesFor(it, ClientPlaces) }

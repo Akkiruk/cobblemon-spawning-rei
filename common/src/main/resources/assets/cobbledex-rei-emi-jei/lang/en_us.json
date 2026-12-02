@@ -335,6 +335,8 @@
   "cobbledex-rei-emi-jei.spawn.hint.seafloor": "On the seafloor",
   "cobbledex-rei-emi-jei.spawn.hint.lava": "In lava",
   "cobbledex-rei-emi-jei.spawn.hint.herd": "In a group of up to %d",
+  "cobbledex-rei-emi-jei.spawn.hint.habitat": "Habitat: %s",
+  "cobbledex-rei-emi-jei.spawn.hint.habitat_days": "%1$d of every %2$d days",
   "cobbledex-rei-emi-jei.spawn.hint.snack": "Poké Snack only",
   "cobbledex-rei-emi-jei.spawn.hint.slime": "Slime chunks only",
   "cobbledex-rei-emi-jei.spawn.special.title": "Special encounters",

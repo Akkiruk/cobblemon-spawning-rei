@@ -66,8 +66,11 @@ object SpawnPlaces {
         /** How many places it stands for. */
         val size: Int get() = members.size.coerceAtLeast(1)
 
-        /** What makes two places worth their own rows: a different way, rarity or condition. Levels and place notes aren't. */
-        val signature: List<Any?> get() = listOf(ways, bucket, special, hints.filterNot { it in place.notes })
+        /**
+         * What makes two places worth their own rows: what the player can see differs, the rarity, the
+         * source or a condition. Two ways that read the same fold together, levels and place notes don't count.
+         */
+        val signature: List<Any?> get() = listOf(bucket, special, hints.filterNot { it in place.notes })
     }
 
     data class Section(val heading: String, val rows: List<Row>) {
@@ -129,13 +132,13 @@ object SpawnPlaces {
                 tr("cobbledex-rei-emi-jei.spawn.where.late").takeIf { p.late },
                 p.sky?.let { tr("cobbledex-rei-emi-jei.spawn.where.sky_$it") },
             )
-            Place("p:${r.id}/${p.name}", r.displayName, p.name, Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
+            Place("p:${r.id}/${p.name}", capital(r.displayName), capital(p.name), Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
         } + listOfNotNull(
             when {
                 !r.other -> null
                 // a region with no places of its own reads best next to the other ones like it
-                r.places.isEmpty() -> Place("x:${r.id}", tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in"), r.displayName, Kind.LAND, "", levels = rangeText(r.otherLevels))
-                else -> Place("x:${r.id}", r.displayName, r.otherName, Kind.LAND, "", levels = rangeText(r.otherLevels))
+                r.places.isEmpty() -> Place("x:${r.id}", tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in"), capital(r.displayName), Kind.LAND, "", levels = rangeText(r.otherLevels))
+                else -> Place("x:${r.id}", capital(r.displayName), capital(r.otherName), Kind.LAND, "", levels = rangeText(r.otherLevels))
             }
         )
     }
@@ -175,6 +178,9 @@ object SpawnPlaces {
         return Place("d:$dim", dim.replaceFirstChar { it.uppercase() }, tr("cobbledex-rei-emi-jei.spawn.anywhere"), Kind.DIMENSION, source)
     }
 
+    /** Names from data can come in lowercase ("outer Kanto"); a row or heading starts with a capital. */
+    fun capital(text: String): String = text.replaceFirstChar { it.uppercase() }
+
     private fun translated(key: String): String? = tr(key).takeIf { it != key }
 
     /** Short plain-language notes for a where-page row: when, how, and what kind of spot. */
@@ -200,6 +206,12 @@ object SpawnPlaces {
         }
         if (s.fluid?.contains("lava") == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.lava"))
         s.herd?.let { add(tr("cobbledex-rei-emi-jei.spawn.hint.herd", it.maxHerdSize)) }
+        // a habitat is its own thing to look for, so it goes in the hint, not just the detail page
+        s.habitat?.let { h ->
+            add(tr("cobbledex-rei-emi-jei.spawn.hint.habitat", h.habitatName))
+            if (h.phaseCount in 1 until h.totalPhases) add(tr("cobbledex-rei-emi-jei.spawn.hint.habitat_days", h.phaseCount, h.totalPhases))
+        }
+        SpawnPageModel.blockChips(s.neededBaseBlocks, s.neededNearbyBlocks, s.structures.isNotEmpty()).take(2).forEach { add(capital(it.label)) }
         SpawnPageModel.lightPhrase(s.minSkyLight, s.maxSkyLight, s.minLight, s.maxLight, s.canSeeSky)?.let { add(it) }
         s.moonPhase?.let { add(tr("cobbledex-rei-emi-jei.spawn.cond.moon", formatMoonPhase(it))) }
         if (s.isPokeSnack == true) add(tr("cobbledex-rei-emi-jei.spawn.hint.snack"))
@@ -229,8 +241,11 @@ object SpawnPlaces {
         for (way in ways) {
             for (s in way.sources.ifEmpty { listOf(way.spawn) }) {
                 val hints = hintsFor(s)
+                val habitatHint = s.habitat?.let { tr("cobbledex-rei-emi-jei.spawn.hint.habitat", it.habitatName) }
                 for (place in placesFor(s, lookup)) {
-                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight, place.levels ?: s.levelRange.ifBlank { null }, hints + place.notes))
+                    // a habitat row is already named after the habitat
+                    val own = if (place.kind == Kind.HABITAT) hints - habitatHint else hints
+                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight, place.levels ?: s.levelRange.ifBlank { null }, own.filterNotNull() + place.notes))
                 }
             }
         }
