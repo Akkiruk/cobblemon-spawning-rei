@@ -45,6 +45,8 @@ from the lang key `biome.mymod.kanto` (or "Kanto" when there is none) and is nam
 `biome.mymod.kanto.celadon`. A biome without a folder goes under the name of the mod that adds it. A `#tag` whose
 biomes all have folders is opened up into those places; other tags show as a biome type, like "Forest".
 
+The same names work in REI, EMI and JEI search, so searching "Celadon" finds the Pokémon you can get there.
+
 ## Servers
 
 With the CobbleDex server companion on the server, players get the server's `special_obtainment` files, so

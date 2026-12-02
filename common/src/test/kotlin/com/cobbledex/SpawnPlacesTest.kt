@@ -156,4 +156,20 @@ class SpawnPlacesTest {
         assertEquals("weird", SpawnPlaces.mergeLevels(listOf("weird", "1-2")))
         assertNull(SpawnPlaces.mergeLevels(emptyList()))
     }
+
+    @Test fun searchTermsSkipModNamesAndAnywhere() {
+        val ways = SpawnWays.sorted(listOf(
+            spawn(listOf("#ct:place/kanto/power_plant", "minecraft:plains", "#cobblemon:is_jungle"), id = "a"),
+            spawn(listOf("#minecraft:is_nether"), bucket = "rare", id = "b"),
+        ))
+        val terms = SpawnPlaces.searchTerms(SpawnPlaces.sections(ways, emptyList(), null, ct))
+        assertTrue("Kanto" in terms)
+        assertTrue("Power Plant" in terms)
+        assertTrue("Plains" in terms)
+        assertTrue("Jungle" in terms)
+        assertTrue("Cobbledex-rei-emi-jei.spawn.dim.nether" in terms)
+        assertTrue("Minecraft" !in terms)
+        assertTrue("cobbledex-rei-emi-jei.spawn.anywhere" !in terms)
+        assertTrue(terms.indexOf("Kanto") < terms.indexOf("Power Plant"))
+    }
 }

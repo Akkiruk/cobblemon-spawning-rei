@@ -16,6 +16,8 @@ object DiscoveryAliases {
         val ridingStyles: List<String> = emptyList(),
         val rarityLabels: List<String> = emptyList(),
         val regionalVariant: String? = null,
+        /** Region and place names from the spawn pages, so "power plant" finds what lives there. */
+        val places: List<String> = emptyList(),
     )
 
     /**
@@ -91,13 +93,19 @@ object DiscoveryAliases {
         }
 
         for (jobAlias in context.jobAliases) addAlias(aliases, jobAlias)
+        for (place in context.places) addAlias(aliases, place)
 
         return aliases.distinctBy { it.lowercase() }
     }
 
-    /** Up to [JEI_ALIAS_LIMIT] aliases JEI gets for a species - see [curatedAliases] for which six categories and why. */
-    fun pokemonAliasesForJei(species: String): List<String> =
-        curatedAliases(contextFor(SpeciesNameNormalizer.normalize(species)), JEI_ALIAS_LIMIT)
+    /** Place names JEI gets on top of [JEI_ALIAS_LIMIT]. Every one is another tooltip line there, so only a few. */
+    const val JEI_PLACE_LIMIT = 4
+
+    /** What JEI gets for a species: [curatedAliases] plus its first few region and place names. */
+    fun pokemonAliasesForJei(species: String): List<String> {
+        val context = contextFor(SpeciesNameNormalizer.normalize(species))
+        return (curatedAliases(context, JEI_ALIAS_LIMIT) + context.places.take(JEI_PLACE_LIMIT)).distinctBy { it.lowercase() }
+    }
 
     /**
      * At most [limit] aliases from exactly six categories, in priority order: typing, riding
@@ -182,7 +190,16 @@ object DiscoveryAliases {
             ridingStyles = queries.getRidingFor(species)?.allMountTypes.orEmpty(),
             rarityLabels = labels.filter { it in RARITY_LABELS },
             regionalVariant = RegionalForms.suffixFor(formAspects, labels),
+            places = placeTerms(species, queries),
         )
+    }
+
+    private fun placeTerms(species: String, queries: CobbleDexDataQueries): List<String> {
+        val specials = queries.getObtainmentFor(species).filter { it.kind != null }
+        val ways = SpawnWays.sorted(queries.getSpawnsFor(species))
+        if (ways.isEmpty() && specials.isEmpty()) return emptyList()
+        val sections = SpawnPlaces.sections(ways, specials, ways.size + 1, ClientPlaces)
+        return SpawnPlaces.searchTerms(sections)
     }
 
     private fun addAlias(aliases: MutableList<String>, value: String?) {

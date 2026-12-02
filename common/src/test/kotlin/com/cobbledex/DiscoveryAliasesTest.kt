@@ -168,4 +168,13 @@ class DiscoveryAliasesTest {
         assertTrue("tm:thunderbolt" in aliases)
         assertTrue("technical machine Thunderbolt" in aliases)
     }
+
+    @Test
+    fun placeNamesAreSearchable() {
+        val aliases = DiscoveryAliases.pokemonAliases(
+            DiscoveryAliases.PokemonContext(species = "magnemite", displayName = "Magnemite", places = listOf("Kanto", "Power Plant")),
+        )
+        assertTrue("Kanto" in aliases)
+        assertTrue("Power Plant" in aliases)
+    }
 }

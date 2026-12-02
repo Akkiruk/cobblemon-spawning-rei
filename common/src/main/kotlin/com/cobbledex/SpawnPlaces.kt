@@ -256,6 +256,17 @@ object SpawnPlaces {
         return pages
     }
 
+    /**
+     * Words a player might search to find the species: region names first, then the places themselves.
+     * Mod names and "Anywhere" would match nearly everything, so they're left out.
+     */
+    fun searchTerms(sections: List<Section>): List<String> {
+        val places = sections.flatMap { it.rows }.map { it.place }
+        val regions = places.filter { it.kind == Kind.REGION || it.kind == Kind.DIMENSION }.map { it.region }
+        val names = places.filter { it.kind != Kind.DIMENSION && it.kind != Kind.OTHER }.map { it.name }
+        return (regions + names).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+    }
+
     /** "5-20" from "5-10", "12-20"; anything that isn't a number range is kept as written. */
     fun mergeLevels(ranges: List<String>): String? {
         if (ranges.isEmpty()) return null
