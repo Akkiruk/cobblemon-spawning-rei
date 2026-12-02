@@ -2,6 +2,14 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.6] - 2026-12-01
+
+### Spawns
+- A region could show two rows like "3 places around Johto" and "55 places around Johto" with nothing saying why. Places only get split up now when something you'd notice is different, and that difference is written under the row: a habitat, a rarity, "Needs open sky", "Near Lightning Rod" and so on. Everything else goes into one row.
+- Spawns that come from a habitat say so, with how many days of its cycle they're there. Before, a habitat landing in "Anywhere in" looked like a normal wild spawn all over the place.
+- Rows now mention blocks a spawn needs nearby, so Magnemite's lightning rod spawns don't look like they happen anywhere.
+- Names that come in lowercase, like "outer Kanto", start with a capital.
+
 ## [2.33.5] - 2026-12-01
 
 ### Spawns
