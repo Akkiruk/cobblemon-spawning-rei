@@ -2,6 +2,18 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.3] - 2026-12-01
+
+### Spawns
+- Gifts, in-game trades, event spawns and one-time encounters can show up on the Spawn tab now. They get their own row on the "Where to find" page, labelled Gift, Trade, Event or One-time, in the right region, plus a "Special encounters" page with the details.
+- Pokémon you can only get that way finally have a Spawn tab at all.
+
+### For pack and mod makers
+- `special_obtainment` entries take a few new optional fields: `kind`, `biome` and `level`. Old entries work exactly like before and stay on the Obtainment tab only. `description` and `notes` can be lang keys. The format is written up in docs/SPAWN_SOURCES.md.
+
+### Servers
+- With the server companion installed, players get the server's `special_obtainment` files too, so entries from server-only datapacks show up for them. Mixing old and new versions of the companion and client is fine.
+
 ## [2.33.2] - 2026-12-01
 
 The Spawn tab should make sense now even if you've never touched Cobblemon before.
