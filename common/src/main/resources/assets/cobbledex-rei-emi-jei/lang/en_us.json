@@ -288,6 +288,7 @@
   "cobbledex-rei-emi-jei.spawn.band.when": "When",
   "cobbledex-rei-emi-jei.spawn.band.needs": "What it needs",
   "cobbledex-rei-emi-jei.spawn.more": "+%d more (hover)",
+  "cobbledex-rei-emi-jei.spawn.and_more": "and %d more",
   "cobbledex-rei-emi-jei.spawn.of_n": "Way %1$d of %2$d",
   "cobbledex-rei-emi-jei.spawn.anywhere": "Anywhere",
   "cobbledex-rei-emi-jei.spawn.anywhere_overworld": "Anywhere in the Overworld",

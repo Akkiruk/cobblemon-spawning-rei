@@ -114,11 +114,22 @@ object SpawnLayout {
             val moreY = layout.y
             layout.text(x, moreText, 0xFF9999AA.toInt())
             layout.line()
-            val full = items.indices.map { i ->
-                perItemTooltip?.invoke(i)?.firstOrNull() ?: Component.literal(items[i]).withStyle { it.withColor(color) }
-            }
-            layout.addTooltipZone(x, moreY, layout.font.width(moreText), PanelLayout.LINE_HEIGHT, full)
+            layout.addTooltipZone(x, moreY, layout.font.width(moreText), PanelLayout.LINE_HEIGHT, listTooltip(items, "§7"))
         }
+    }
+
+    /** Text width of a list inside a tooltip, about what a tooltip shows comfortably. */
+    private const val TOOLTIP_WIDTH = 320
+
+    /**
+     * A long list packed into a few comma-separated tooltip lines. A tooltip can't be hovered, so a list
+     * too long even for that ends with a plain "and N more" instead of asking for another hover.
+     */
+    private fun listTooltip(entries: List<String>, base: String): List<Component> {
+        val font = Minecraft.getInstance().font
+        val (lines, left) = SpawnPlaces.packLines(entries, ", ", TOOLTIP_WIDTH, 26, font::width, base)
+        return lines.map { Component.literal(base + it) } +
+            listOfNotNull(if (left > 0) Component.literal("§8" + tr("cobbledex-rei-emi-jei.spawn.and_more", left)) else null)
     }
 
     private fun tagMembers(tagId: String): List<String> = ClientPlaces.tagMembers(tagId).orEmpty()
@@ -136,9 +147,9 @@ object SpawnLayout {
         if (token.startsWith("#") && place.kind == SpawnPlaces.Kind.TYPE) {
             val members = tagMembers(token)
             if (members.isEmpty()) lines.add(Component.literal("  §8${token.removePrefix("#")}"))
-            else members.forEach { lines.add(Component.literal("  §7${biomeIdName(it)}")) }
+            else lines += listTooltip(members.map { biomeIdName(it) }, "§7")
         } else {
-            place.biomes.drop(1).forEach { lines.add(Component.literal("  §7${biomeIdName(it)}")) }
+            lines += listTooltip(place.biomes.drop(1).map { biomeIdName(it) }, "§7")
             place.biomes.firstOrNull()?.let { lines.add(Component.literal("§8$it")) }
         }
         if (best) {
@@ -458,14 +469,13 @@ object SpawnLayout {
         lines += Component.literal("§f§l${row.place.name}")
         if (row.place.region.isNotBlank()) lines += Component.literal("§7${row.place.region}")
         if (row.members.isNotEmpty()) {
-            for (m in row.members.take(24)) {
-                lines += Component.literal("  " + (if (m.best) "§6\u2605 " else "§7") + m.place.name + (m.levels?.let { " §8" + levelText(it) } ?: ""))
-            }
-            if (row.members.size > 24) lines += Component.literal("  §8" + tr("cobbledex-rei-emi-jei.spawn.more", row.members.size - 24))
+            lines += listTooltip(row.members.map { m ->
+                (if (m.best) "§6\u2605 §7" else "") + m.place.name + (m.levels?.let { " §8" + levelText(it) + "§7" } ?: "")
+            }, "§7")
         } else if (row.place.kind == SpawnPlaces.Kind.TYPE) {
-            tagMembers(row.place.source).take(12).forEach { lines += Component.literal("  §8${biomeIdName(it)}") }
+            lines += listTooltip(tagMembers(row.place.source).map { biomeIdName(it) }, "§8")
         } else if (row.place.biomes.size > 1) {
-            row.place.biomes.drop(1).take(12).forEach { lines += Component.literal("  §8${biomeIdName(it)}") }
+            lines += listTooltip(row.place.biomes.drop(1).map { biomeIdName(it) }, "§8")
         }
         // one line per way, however many places it covers
         for ((way, vs) in row.visits.groupBy { it.way }.toSortedMap()) {

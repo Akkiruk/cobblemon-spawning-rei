@@ -336,6 +336,27 @@ object SpawnPlaces {
         return rows.map { it.bucket }.distinct().singleOrNull()
     }
 
+    /**
+     * Packs [entries] into at most [maxLines] lines no wider than [maxWidth], joined by [sep] (with [color]
+     * put back in front of it, since an entry may change colour). Returns the lines and how many didn't fit.
+     */
+    fun packLines(entries: List<String>, sep: String, maxWidth: Int, maxLines: Int, width: (String) -> Int, color: String = ""): Pair<List<String>, Int> {
+        val lines = mutableListOf<String>()
+        var cur = ""
+        for ((i, e) in entries.withIndex()) {
+            val next = if (cur.isEmpty()) e else "$cur$color$sep$e"
+            if (cur.isEmpty() || width(next) <= maxWidth) {
+                cur = next
+                continue
+            }
+            lines += cur
+            cur = e
+            if (lines.size == maxLines) return lines to entries.size - i
+        }
+        if (cur.isNotEmpty()) lines += cur
+        return lines to 0
+    }
+
     /** "5-20" from "5-10", "12-20"; anything that isn't a number range is kept as written. */
     fun mergeLevels(ranges: List<String>): String? {
         if (ranges.isEmpty()) return null

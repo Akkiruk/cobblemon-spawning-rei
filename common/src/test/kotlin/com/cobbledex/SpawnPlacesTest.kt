@@ -319,4 +319,16 @@ class SpawnPlacesTest {
         assertTrue(hints.any { it.startsWith("Cobbledex-rei-emi-jei.spawn.needs.near") })
         assertTrue("cobbledex-rei-emi-jei.spawn.light.open_sky" in hints)
     }
+
+    @Test fun longListsPackIntoAFewLinesWithoutAskingForAHover() {
+        val places = (1..74).map { "Place $it Lv. 2-83" }
+        val (lines, left) = SpawnPlaces.packLines(places, ", ", 320, 26, { it.length * 5 })
+        assertEquals(0, left)
+        assertTrue(lines.size <= 26, "${lines.size} lines")
+        assertEquals(places.joinToString(", "), lines.joinToString(", "))
+
+        val (some, rest) = SpawnPlaces.packLines((1..400).map { "Place $it" }, ", ", 320, 26, { it.length * 5 })
+        assertEquals(26, some.size)
+        assertEquals(400, some.sumOf { it.split(", ").size } + rest)
+    }
 }
