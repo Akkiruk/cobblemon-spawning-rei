@@ -470,7 +470,7 @@ fun formatBiomeName(id: String): String {
     val parts = stripNamespace(id).split("/").map { it.removePrefix("is_").removePrefix("has_") }
     val key = "cobbledex-rei-emi-jei.biome.${parts.joinToString("_").lowercase()}"
     val translated = tr(key)
-    // For a deep path like place/kanto/power_plant the last folder is the actual name.
+    // For a deep path like place/region/spot the last folder is the actual name.
     return if (translated != key) translated else titleCase(parts.last())
 }
 
