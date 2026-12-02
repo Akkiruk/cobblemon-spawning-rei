@@ -55,11 +55,38 @@ object SpawnLayout {
     private const val REGION_COLOR = 0xFF88CCFF.toInt()
     private const val SPECIAL_COLOR = 0xFF66DDCC.toInt()
     private const val HINT_COLOR = 0xFFAAAAAA.toInt()
+    private const val LEVEL_COLOR = 0xFF0099FF.toInt()
 
-    /** Lines per where-page; 2 per row with hints plus a heading per region keeps it under a screen. */
+    /** Lines per where-page, headings included; keeps a page under a screen. */
     const val WHERE_PAGE_LINES = 24
 
-    fun rowLines(row: SpawnPlaces.Row): Int = if (row.hints.isEmpty()) 1 else 2
+    /** The where-page is at least this wide, so line counts made with it never come up short. */
+    private const val WHERE_WIDTH = 260
+
+    /** A where-page row as wrapped lines: name, the starred places of a folded row, then its hints. */
+    private class RowText(val right: List<Pair<String, Int>>, val name: List<String>, val best: List<String>, val hints: List<String>) {
+        val lines: Int get() = name.size + best.size + hints.size
+    }
+
+    private fun rowText(row: SpawnPlaces.Row, shared: String?, right: Int): RowText {
+        val font = Minecraft.getInstance().font
+        val rowX = PanelLayout.INDENT_X
+        val (label, labelColor) = rowLabel(row)
+        val cols = listOfNotNull(
+            label.takeIf { it.isNotEmpty() && (row.special != null || row.bucket != shared) }?.let { it to labelColor },
+            row.levels?.let { levelText(it) to LEVEL_COLOR },
+        )
+        val colsW = cols.sumOf { font.width(it.first) + 6 }
+        val name = (if (row.best && row.members.isEmpty()) "\u2605 " else "") + row.place.name
+        val stars = row.members.filter { it.best }.map { it.place.name }
+        val best = if (stars.isEmpty()) emptyList()
+            else SpawnDisplayHelper.wrapToWidth(font, tr("cobbledex-rei-emi-jei.spawn.where.best", stars.take(4).joinToString(", ") { "\u2605 $it" }), right - rowX - 6)
+        val hints = if (row.hints.isEmpty()) emptyList()
+            else SpawnDisplayHelper.wrapText(font, row.hints.joinToString(" \u00B7 "), right - rowX - 6)
+        return RowText(cols, SpawnDisplayHelper.wrapToWidth(font, name, right - rowX - colsW - 4), best, hints)
+    }
+
+    fun rowLines(row: SpawnPlaces.Row, shared: String?): Int = rowText(row, shared, WHERE_WIDTH - PanelLayout.PADDING).lines
 
     private fun bandLabel(layout: PanelLayout, key: String) {
         layout.text(PanelLayout.PADDING, tr(key), 0xFFE8E8E8.toInt())
@@ -228,8 +255,9 @@ object SpawnLayout {
         val other = where.regions.filter { it.other }
         if (other.isEmpty()) return
         val levels = other.map { it.otherLevels }
-        layout.wrapped(x, other.joinToString(", ") { it.otherName } + "  " + levelText(rangeText(levels.minOf { it.first }..levels.maxOf { it.last })),
-            width, REGION_COLOR)
+        layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.also_in"), width, REGION_COLOR)
+        layout.wrappedCommas(x + 6, other.joinToString(", ") { it.otherName }, width - 6, PLACE_COLOR)
+        layout.wrapped(x + 6, levelText(rangeText(levels.minOf { it.first }..levels.maxOf { it.last })), width - 6, LEVEL_COLOR)
         // tags that are just the named places say nothing about the land out there
         val biomes = SpawnPageModel.splitBiomes(spawn.biomes).climateOrConcrete.flatMap { SpawnPlaces.placesFor(it, ClientPlaces) }
             .filter { it.kind != SpawnPlaces.Kind.REGION }
@@ -425,31 +453,35 @@ object SpawnLayout {
     private fun rowLabel(row: SpawnPlaces.Row): Pair<String, Int> = row.special?.let { SpawnPlaces.specialLabel(it) to SPECIAL_COLOR }
         ?: (row.bucket?.let { bucketLabel(it) to bucketColor(it) } ?: ("" to HINT_COLOR))
 
-    private fun wayRefs(ways: List<Int>): String =
-        if (ways.size <= 2) ways.joinToString(",") { "#$it" } else "#${ways.first()}+"
-
     private fun rowTooltip(row: SpawnPlaces.Row, specials: List<ObtainmentInfo>): List<Component> {
         val lines = mutableListOf<Component>()
         lines += Component.literal("§f§l${row.place.name}")
         if (row.place.region.isNotBlank()) lines += Component.literal("§7${row.place.region}")
-        if (row.place.kind == SpawnPlaces.Kind.TYPE) {
+        if (row.members.isNotEmpty()) {
+            for (m in row.members.take(24)) {
+                lines += Component.literal("  " + (if (m.best) "§6\u2605 " else "§7") + m.place.name + (m.levels?.let { " §8" + levelText(it) } ?: ""))
+            }
+            if (row.members.size > 24) lines += Component.literal("  §8" + tr("cobbledex-rei-emi-jei.spawn.more", row.members.size - 24))
+        } else if (row.place.kind == SpawnPlaces.Kind.TYPE) {
             tagMembers(row.place.source).take(12).forEach { lines += Component.literal("  §8${biomeIdName(it)}") }
         } else if (row.place.biomes.size > 1) {
             row.place.biomes.drop(1).take(12).forEach { lines += Component.literal("  §8${biomeIdName(it)}") }
         }
-        for (v in row.visits.distinctBy { listOf(it.way, it.bucket, it.special, it.levels, it.hints) }) {
+        // one line per way, however many places it covers
+        for ((way, vs) in row.visits.groupBy { it.way }.toSortedMap()) {
+            val v = vs.first()
             val what = v.special?.let { SpawnPlaces.specialLabel(it) } ?: v.bucket?.let { bucketLabel(it) }.orEmpty()
-            val parts = listOfNotNull(what.ifBlank { null }, v.levels?.let { levelText(it) }) + v.hints
-            lines += Component.literal("§e#${v.way} §7" + parts.joinToString(", "))
+            val hints = v.hints.filter { h -> vs.all { h in it.hints } }
+            val parts = listOfNotNull(what.ifBlank { null }, SpawnPlaces.mergeLevels(vs.mapNotNull { it.levels })?.let { levelText(it) }) + hints
+            lines += Component.literal("§e" + tr("cobbledex-rei-emi-jei.spawn.where.way", way) + " §7" + parts.joinToString(", "))
         }
         if (row.special != null) {
             specials.filter { it.kind == row.special }.map { it.displayDescription }.distinct().forEach {
                 lines += Component.literal("§7$it")
             }
         }
-        lines += Component.literal("§8" + tr("cobbledex-rei-emi-jei.spawn.where.see_way", row.ways.joinToString(", ")))
-        if (row.best) {
-            lines += Component.literal("§6★ §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title"))
+        if (row.best && row.members.isEmpty()) {
+            lines += Component.literal("§6\u2605 §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title"))
         }
         return lines
     }
@@ -463,7 +495,7 @@ object SpawnLayout {
             else tr("cobbledex-rei-emi-jei.spawn.where.title", species)
         val bestText = data.bestBiome?.let { tr("cobbledex-rei-emi-jei.spawn.index.best_biome", it) }
 
-        val width = computePanelWidth(titleX + font.width(title) + padding, 250, bestText?.let { padding * 2 + font.width(it) } ?: 0)
+        val width = computePanelWidth(titleX + font.width(title) + padding, WHERE_WIDTH, bestText?.let { padding * 2 + font.width(it) } ?: 0)
         val layout = PanelLayout(width)
         val right = layout.right
 
@@ -472,11 +504,18 @@ object SpawnLayout {
         addSourceCaveat(layout, SpawnDataIndex.spawnSourceTier, width, headerHeight = 20)
         layout.skipTo(25)
 
+        if (data.page == 0) {
+            data.sharedBucket?.let {
+                layout.wrapped(padding, tr("cobbledex-rei-emi-jei.spawn.where.all_rarity", bucketLabel(it)), right - padding, bucketColor(it))
+            }
+            layout.wrapped(padding, tr("cobbledex-rei-emi-jei.spawn.where.help"), right - padding, DexColors.MUTED)
+            layout.gap(2)
+        }
         if (bestText != null) {
             val by = layout.y
             layout.clipped(padding, bestText, right - padding, PLACE_COLOR)
             layout.addTooltipZone(padding, by, font.width(bestText), PanelLayout.LINE_HEIGHT, listOf(
-                Component.literal("§6★ §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title")),
+                Component.literal("§6\u2605 §f" + tr("cobbledex-rei-emi-jei.spawn.biome_best.title")),
                 Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.biome_best.tooltip")),
             ))
             layout.gap(PanelLayout.LINE_HEIGHT + 2)
@@ -484,24 +523,26 @@ object SpawnLayout {
 
         val rowX = PanelLayout.INDENT_X
         for (section in data.sections) {
-            layout.clipped(padding, section.heading, right - padding, REGION_COLOR)
-            layout.line()
+            layout.wrapped(padding, section.heading, right - padding, REGION_COLOR)
             for (row in section.rows) {
                 val top = layout.y
-                val (label, labelColor) = rowLabel(row)
-                val lv = row.levels?.let { levelText(it) }
-                val refs = wayRefs(row.ways)
-                val refsW = font.width(refs)
-                val lvW = lv?.let { font.width(it) + 6 } ?: 0
-                val labelW = if (label.isEmpty()) 0 else font.width(label) + 6
-                layout.textRightAt(top, refs, DexColors.MUTED)
-                lv?.let { layout.textAt(right - refsW - 6 - font.width(it), top, it, 0xFF0099FF.toInt()) }
-                if (label.isNotEmpty()) layout.textAt(right - refsW - 6 - lvW - font.width(label), top, label, labelColor)
-                val name = (if (row.best) "★ " else "") + row.place.name
-                layout.clippedAt(rowX, top, name, (right - rowX - refsW - lvW - labelW - 12).coerceAtLeast(20), PLACE_COLOR)
-                layout.line()
-                if (row.hints.isNotEmpty()) {
-                    layout.clipped(rowX + 6, row.hints.joinToString(" · "), right - rowX - 6, HINT_COLOR)
+                val text = rowText(row, data.sharedBucket, right)
+                var x = right
+                for ((t, color) in text.right.asReversed()) {
+                    x -= font.width(t)
+                    layout.textAt(x, top, t, color)
+                    x -= 6
+                }
+                for (line in text.name) {
+                    layout.text(rowX, line, PLACE_COLOR)
+                    layout.line()
+                }
+                for (line in text.best) {
+                    layout.text(rowX + 6, line, 0xFFDDBB66.toInt())
+                    layout.line()
+                }
+                for (line in text.hints) {
+                    layout.text(rowX + 6, line, HINT_COLOR)
                     layout.line()
                 }
                 layout.addTooltipZone(rowX, top, right - rowX, layout.y - top, rowTooltip(row, data.specials))

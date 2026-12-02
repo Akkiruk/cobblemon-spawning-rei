@@ -19,6 +19,8 @@ data class SpawnWhereRecipeData(
     /** Friendly name of the biome with the best odds overall; first page only. */
     val bestBiome: String? = null,
     val specials: List<ObtainmentInfo> = emptyList(),
+    /** The rarity every place shares, said once at the top instead of on each row. */
+    val sharedBucket: String? = null,
 )
 
 /** Gifts, trades, events and one-off encounters from `special_obtainment` entries that have a kind. */

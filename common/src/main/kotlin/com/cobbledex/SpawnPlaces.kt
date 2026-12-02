@@ -18,7 +18,8 @@ object SpawnPlaces {
         fun modName(namespace: String): String?
     }
 
-    enum class Kind { REGION, MOD, TYPE, STRUCTURE, DIMENSION, HABITAT, OTHER }
+    /** [LAND] is a region's land outside its named places, or all of a region that names none. */
+    enum class Kind { REGION, MOD, TYPE, STRUCTURE, DIMENSION, HABITAT, LAND, OTHER }
 
     data class Place(
         val key: String,
@@ -47,7 +48,8 @@ object SpawnPlaces {
         val hints: List<String>,
     )
 
-    data class Row(val place: Place, val visits: List<Visit>, val best: Boolean = false) {
+    /** [members] is set on a row that stands for many places, see [collapse]. */
+    data class Row(val place: Place, val visits: List<Visit>, val best: Boolean = false, val members: List<Row> = emptyList()) {
         val ways: List<Int> get() = visits.map { it.way }.distinct().sorted()
         val levels: String? get() = mergeLevels(visits.mapNotNull { it.levels })
         val special: String? get() = visits.firstNotNullOfOrNull { it.special }
@@ -60,9 +62,22 @@ object SpawnPlaces {
         val rank: Double
             get() = if (special != null) -1.0
             else (bucket?.let { SpawnWays.bucketSortOrder(it) } ?: 99) - (visits.maxOf { it.weight } / 10_000.0)
+
+        /** How many places it stands for. */
+        val size: Int get() = members.size.coerceAtLeast(1)
+
+        /** What makes two places worth their own rows: a different way, rarity or condition. Levels and place notes aren't. */
+        val signature: List<Any?> get() = listOf(ways, bucket, special, hints.filterNot { it in place.notes })
     }
 
-    data class Section(val heading: String, val rows: List<Row>)
+    data class Section(val heading: String, val rows: List<Row>) {
+        /** Only whole dimensions or land with no named places, which say less about where to go. */
+        val vague: Boolean get() = rows.all { r -> (r.members.ifEmpty { listOf(r) }).all { it.place.kind == Kind.LAND || it.place.kind == Kind.DIMENSION } }
+        val places: Int get() = rows.sumOf { it.size }
+    }
+
+    /** A region with more rows than this gets its alike places folded into one row. */
+    private const val FEW_ROWS = 6
 
     /** Folders deeper than this many places in one region read better as "All of <region>". */
     private const val MAX_OPENED = 8
@@ -116,7 +131,12 @@ object SpawnPlaces {
             )
             Place("p:${r.id}/${p.name}", r.displayName, p.name, Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
         } + listOfNotNull(
-            if (r.other) Place("x:${r.id}", r.displayName, r.otherName, Kind.REGION, "", levels = rangeText(r.otherLevels)) else null
+            when {
+                !r.other -> null
+                // a region with no places of its own reads best next to the other ones like it
+                r.places.isEmpty() -> Place("x:${r.id}", tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in"), r.displayName, Kind.LAND, "", levels = rangeText(r.otherLevels))
+                else -> Place("x:${r.id}", r.displayName, r.otherName, Kind.LAND, "", levels = rangeText(r.otherLevels))
+            }
         )
     }
 
@@ -225,12 +245,36 @@ object SpawnPlaces {
         val rows = visits.values.map { (place, list) ->
             Row(place, list.distinct(), best = place.often || (bestToken != null && place.source == bestToken))
         }
+        // starred places first, then the regions with the most places, whole dimensions last
         return rows.groupBy { it.place.region }
-            .map { (heading, inRegion) -> Section(heading, inRegion.sortedWith(rowOrder)) }
-            .sortedWith(compareBy<Section> { s -> s.rows.minOf { it.rank } }.thenBy { it.heading })
+            .map { (heading, inRegion) -> Section(heading, collapse(heading, inRegion).sortedWith(rowOrder)) }
+            .sortedWith(
+                compareBy<Section> { it.vague }
+                    .thenByDescending { s -> s.rows.any { it.best } }
+                    .thenBy { s -> s.rows.minOf { it.rank }.toInt() }
+                    .thenByDescending { it.places }
+                    .thenBy { it.heading }
+            )
     }
 
-    private val rowOrder = compareByDescending<Row> { it.best }.thenBy { it.rank }.thenBy { it.place.name }
+    private val rowOrder = compareByDescending<Row> { it.best }.thenBy { it.rank }.thenBy { it.place.kind == Kind.LAND }.thenBy { it.place.name }
+
+    /**
+     * A region with only a few rows keeps them. Otherwise places that only differ in their levels or
+     * notes fold into one "N places" row, with the starred ones named and the rest in its hover.
+     */
+    fun collapse(heading: String, rows: List<Row>): List<Row> {
+        if (rows.size <= FEW_ROWS) return rows
+        return rows.groupBy { it.signature }.values.flatMap { alike ->
+            if (alike.size < 3) return@flatMap alike
+            val sorted = alike.sortedWith(rowOrder)
+            val land = sorted.all { it.place.kind == Kind.LAND || it.place.kind == Kind.DIMENSION }
+            val name = if (land) sorted.joinToString(", ") { it.place.name }
+                else tr("cobbledex-rei-emi-jei.spawn.where.places_in", sorted.size, heading)
+            val place = Place("g:$heading:${sorted.first().place.key}", heading, name, if (land) Kind.LAND else Kind.REGION, "")
+            listOf(Row(place, sorted.flatMap { it.visits }.distinct(), sorted.any { it.best }, sorted))
+        }
+    }
 
     /** Splits sections into pages of at most [maxLines] lines, repeating a heading on the page it continues on. */
     fun paginate(sections: List<Section>, maxLines: Int, linesFor: (Row) -> Int): List<List<Section>> {
@@ -261,10 +305,20 @@ object SpawnPlaces {
      * Mod names and "Anywhere" would match nearly everything, so they're left out.
      */
     fun searchTerms(sections: List<Section>): List<String> {
-        val places = sections.flatMap { it.rows }.map { it.place }
-        val regions = places.filter { it.kind == Kind.REGION || it.kind == Kind.DIMENSION }.map { it.region }
-        val names = places.filter { it.kind != Kind.DIMENSION && it.kind != Kind.OTHER }.map { it.name }
+        val places = sections.flatMap { it.rows }.flatMap { r -> r.members.ifEmpty { listOf(r) } }.map { it.place }
+        val anywhere = tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in")
+        val regions = places.filter { it.kind == Kind.REGION || it.kind == Kind.DIMENSION || it.kind == Kind.LAND }
+            .map { it.region }.filter { it != anywhere }
+        val names = places.filter { it.kind != Kind.DIMENSION && it.kind != Kind.OTHER && (it.kind != Kind.LAND || it.region == anywhere) }
+            .map { it.name }
         return (regions + names).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+    }
+
+    /** The rarity of every natural row when they all agree, else null so each row says its own. */
+    fun sharedBucket(sections: List<Section>): String? {
+        val rows = sections.flatMap { it.rows }
+        if (rows.any { it.special != null }) return null
+        return rows.map { it.bucket }.distinct().singleOrNull()
     }
 
     /** "5-20" from "5-10", "12-20"; anything that isn't a number range is kept as written. */

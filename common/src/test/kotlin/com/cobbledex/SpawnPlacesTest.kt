@@ -141,8 +141,9 @@ class SpawnPlacesTest {
     }
 
     @Test fun longListsPageWithTheHeadingRepeated() {
-        val biomes = (1..30).map { "ct:kanto/spot_$it" }
-        val sections = SpawnPlaces.sections(SpawnWays.sorted(listOf(spawn(biomes))), emptyList(), null, ct)
+        // 30 places that each need something different, so none of them fold together
+        val ways = SpawnWays.sorted((1..30).map { spawn(listOf("ct:kanto/spot_$it"), weight = it.toFloat(), id = "s$it").copy(minY = it) })
+        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
         val pages = SpawnPlaces.paginate(sections, maxLines = 12) { 1 }
         assertEquals(3, pages.size)
         assertTrue(pages.all { page -> page.first().heading == "Kanto" })
@@ -185,5 +186,105 @@ class SpawnPlacesTest {
         assertTrue(rows[0].best, "much more common there gets the star")
         assertTrue("cobbledex-rei-emi-jei.spawn.where.spots" in rows[1].hints)
         assertEquals("20-25", rows[2].levels)
+    }
+
+    private fun regionSpawn(where: SpawnWhere, bucket: String = "common", id: String = "w") =
+        spawn(emptyList(), bucket = bucket, id = id).copy(where = where, levelRange = where.levels() ?: "1")
+
+    private fun region(id: String, places: Int, other: Boolean = false, star: Int = -1) = RegionWhere(
+        id, id.replaceFirstChar { it.uppercase() },
+        (1..places).map { PlaceHit("$id place $it", it..(it + 10), often = it == star) },
+        other = other, otherLevels = 8..33,
+    )
+
+    /** The where-page as plain text, for reading what a player would see. */
+    private fun dump(sections: List<SpawnPlaces.Section>, shared: String?): String = buildString {
+        shared?.let { appendLine("[$it in every place below]") }
+        for (section in sections) {
+            appendLine(section.heading)
+            for (row in section.rows) {
+                val label = row.special ?: row.bucket?.takeIf { it != shared }
+                append("  ").append(if (row.best && row.members.isEmpty()) "* " else "").append(row.place.name)
+                label?.let { append("  ").append(it) }
+                row.levels?.let { append("  Lv. ").append(it) }
+                appendLine()
+                row.members.filter { it.best }.takeIf { it.isNotEmpty() }?.let { appendLine("    Best: " + it.joinToString { m -> "* " + m.place.name }) }
+                if (row.hints.isNotEmpty()) appendLine("    " + row.hints.joinToString(" / "))
+            }
+        }
+    }
+
+    @Test fun aRegionFullOfAlikePlacesFoldsIntoOneRow() {
+        val where = SpawnWhere(listOf(
+            region("hoenn", 68, other = true, star = 5), region("kanto", 40, other = true), region("johto", 4),
+            region("endgame", 0, other = true), region("nether", 0, other = true), region("origin", 0, other = true),
+            region("nightmare", 0, other = true), region("distortion", 0, other = true), region("raid", 0, other = true),
+            region("the end", 0, other = true),
+        ))
+        val ways = SpawnWays.sorted(listOf(
+            regionSpawn(SpawnWhere(listOf(RegionWhere("kanto", "Kanto", listOf(PlaceHit("Power Plant", 42..47, often = true)), false, 0..0))), id = "a")
+                .copy(timeRange = "night"),
+            regionSpawn(where, id = "b"),
+        ))
+        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
+        val shared = SpawnPlaces.sharedBucket(sections)
+        val text = dump(sections, shared)
+        println(text)
+
+        assertEquals("common", shared)
+        // starred regions first, the one with more places ahead, places-less land last
+        assertEquals(listOf("Hoenn", "Kanto", "Johto", "cobbledex-rei-emi-jei.spawn.where.anywhere_in"), sections.map { it.heading })
+        val kanto = sections[1].rows
+        // the night-only Power Plant is a different way, so it keeps its own row
+        assertEquals("* Power Plant", (if (kanto[0].best) "* " else "") + kanto[0].place.name)
+        val hoenn = sections[0].rows
+        assertEquals(1, hoenn.size, "68 places and the outer land fold into one row")
+        assertEquals(69, hoenn.single().members.size)
+        assertEquals("cobbledex-rei-emi-jei.spawn.where.places_in", hoenn.single().place.name)
+        assertEquals(listOf("hoenn place 5"), hoenn.single().members.filter { it.best }.map { it.place.name })
+        assertEquals(4, sections[2].rows.size, "a region with few places keeps them all")
+        assertEquals(1, sections[3].rows.size)
+        assertTrue(sections[3].rows.single().place.name.contains("Endgame, "))
+        val lines = SpawnPlaces.paginate(sections, 24) { 1 + if (it.members.any { m -> m.best }) 1 else 0 }
+        assertEquals(1, lines.size, text)
+    }
+
+    @Test fun fewPlacesStayAsTheyAre() {
+        val ways = SpawnWays.sorted(listOf(spawn(listOf("ct:kanto/a", "ct:kanto/b", "ct:johto/c"), bucket = "ultra-rare")))
+        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
+        assertEquals(3, sections.sumOf { it.rows.size })
+        assertTrue(sections.flatMap { it.rows }.all { it.members.isEmpty() })
+        assertEquals("ultra-rare", SpawnPlaces.sharedBucket(sections))
+    }
+
+    @Test fun fishingAndHerdsKeepTheirNotesWhenFolded() {
+        val fishing = spawn((1..10).map { "ct:kanto/lake_$it" }).copy(context = "fishing")
+        val sections = SpawnPlaces.sections(SpawnWays.sorted(listOf(fishing)), emptyList(), null, ct)
+        val row = sections.single().rows.single()
+        assertEquals(10, row.members.size)
+        assertEquals(listOf("cobbledex-rei-emi-jei.spawn.hint.fishing"), row.hints)
+
+        val herd = spawn(listOf("ct:kanto/field")).copy(herd = HerdContext(emptyList(), 5))
+        val herdRow = SpawnPlaces.sections(SpawnWays.sorted(listOf(herd)), emptyList(), null, ct).single().rows.single()
+        assertEquals(listOf("cobbledex-rei-emi-jei.spawn.hint.herd"), herdRow.hints)
+    }
+
+    @Test fun differentRaritiesNeverFold() {
+        val ways = SpawnWays.sorted(listOf(
+            spawn((1..4).map { "ct:kanto/spot_$it" }, bucket = "common", id = "a"),
+            spawn((5..8).map { "ct:kanto/spot_$it" }, bucket = "rare", id = "b"),
+        ))
+        val sections = SpawnPlaces.sections(ways, emptyList(), null, ct)
+        // two groups of four alike places each fold, and the rarity stays on the rows
+        assertEquals(2, sections.single().rows.size)
+        assertNull(SpawnPlaces.sharedBucket(sections))
+    }
+
+    @Test fun aGiftKeepsItsOwnRowAmongFoldedPlaces() {
+        val gift = ObtainmentInfo(pokemon = "pikachu", method = "gift", description = "From a scientist", kind = "gift", biome = "ct:kanto/spot_3")
+        val ways = SpawnWays.sorted(listOf(spawn((1..9).map { "ct:kanto/spot_$it" })))
+        val rows = SpawnPlaces.sections(ways, listOf(gift), 2, ct).single().rows
+        assertEquals("gift", rows.first().special)
+        assertNull(SpawnPlaces.sharedBucket(SpawnPlaces.sections(ways, listOf(gift), 2, ct)))
     }
 }

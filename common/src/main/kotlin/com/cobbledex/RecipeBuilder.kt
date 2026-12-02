@@ -77,12 +77,14 @@ object RecipeBuilder {
         // A single place says nothing the one detail page doesn't.
         if (sections.sumOf { it.rows.size } < 2) return SpawnPages(emptyList(), ways, special)
 
-        val pages = SpawnPlaces.paginate(sections, SpawnLayout.WHERE_PAGE_LINES, SpawnLayout::rowLines)
+        val shared = SpawnPlaces.sharedBucket(sections)
+        val pages = SpawnPlaces.paginate(sections, SpawnLayout.WHERE_PAGE_LINES) { SpawnLayout.rowLines(it, shared) }
         val where = pages.mapIndexed { i, page ->
             SpawnWhereRecipeData(
                 species, page, i, pages.size,
                 bestBiome = if (i == 0) best?.let { formatBiomeName(it) } else null,
                 specials = specials,
+                sharedBucket = shared,
             )
         }
         return SpawnPages(where, ways, special)
