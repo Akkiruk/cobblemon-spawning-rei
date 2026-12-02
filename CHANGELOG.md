@@ -2,6 +2,17 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.5] - 2026-12-01
+
+### Spawns
+- "Where to find" doesn't turn into 13 pages of the same row anymore. When a Pokémon shows up all over a region the same way, that's one row like "68 places around Hoenn" with its level range, the starred places named under it, and the full list when you hover.
+- Places that really are different (another rarity, only at night, a gift) still get their own rows.
+- If every place has the same rarity it's said once at the top instead of "Common" on every line.
+- Dropped the "#1+" at the end of each row. There's a short line at the top now saying to hover for more and that the next pages go through each way it spawns.
+- Regions with starred places come first, then the ones with the most places. Dimensions and regions with no named places go last, together under "Anywhere in".
+- Long place names wrap instead of getting cut off with "...".
+- On the detail pages, the list of outer lands and whole dimensions has its own "Also anywhere in:" label and level line, so it's readable.
+
 ## [2.33.4] - 2026-12-01
 
 ### Search
