@@ -2,6 +2,12 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.7] - 2026-12-01
+
+### Spawns
+- Hovering a row like "74 places around Sinnoh" listed 24 places and then said "+50 more (hover)", inside a tooltip you can't hover. The whole list fits in the tooltip now, a few places per line. Only a truly huge list gets cut off, and it just says how many are left.
+- Same for the biome lists you get when hovering a biome type or a "+N more" on the detail pages.
+
 ## [2.33.6] - 2026-12-01
 
 ### Spawns
