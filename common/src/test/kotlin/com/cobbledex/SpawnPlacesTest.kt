@@ -172,4 +172,18 @@ class SpawnPlacesTest {
         assertTrue("cobbledex-rei-emi-jei.spawn.anywhere" !in terms)
         assertTrue(terms.indexOf("Kanto") < terms.indexOf("Power Plant"))
     }
+
+    @Test fun regionWorldsUseTheirOwnPlacesAndLevels() {
+        val where = SpawnWhere(listOf(
+            RegionWhere("r1", "Northland", listOf(PlaceHit("Old Mill", 12..18, often = true), PlaceHit("Deep Cave", 30..34, spots = true)), other = true, otherLevels = 20..25),
+        ))
+        val s = spawn(listOf("#ct:place/kanto/power_plant")).copy(where = where, levelRange = "12-34")
+        val rows = SpawnPlaces.sections(SpawnWays.sorted(listOf(s)), emptyList(), null, ct).single().rows
+        assertEquals(listOf("Old Mill", "Deep Cave", "cobbledex-rei-emi-jei.spawn.where.outer"), rows.map { it.place.name })
+        assertTrue(rows.all { it.place.region == "Northland" })
+        assertEquals("12-18", rows[0].levels)
+        assertTrue(rows[0].best, "much more common there gets the star")
+        assertTrue("cobbledex-rei-emi-jei.spawn.where.spots" in rows[1].hints)
+        assertEquals("20-25", rows[2].levels)
+    }
 }
