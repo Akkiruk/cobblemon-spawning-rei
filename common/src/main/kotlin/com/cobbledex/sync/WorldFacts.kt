@@ -15,6 +15,10 @@ class WorldFacts(
     val places: Map<String, Place> = emptyMap(),
     val finds: List<Find> = emptyList(),
     val raids: Set<String> = emptySet(),
+    /** Region to the species CobbleTerrain only lets spawn from the places listing them. */
+    val only: Map<String, Set<String>> = emptyMap(),
+    /** Region to its swarm groups, each with every species in it, sorted. */
+    val swarms: Map<String, Map<String, List<String>>> = emptyMap(),
 ) {
     /** [roster] holds `species` and `species:alolan` keys; null lets everything spawn. */
     class Region(val id: String, val name: String, val dims: List<String>, val roster: Set<String>? = null)
@@ -40,6 +44,8 @@ class WorldFacts(
         val minTier: Int? = null,
         /** Only turns up on small hidden spots inside the place. */
         val spots: Boolean = false,
+        /** Takes turns with the rest of its swarm group in the region. */
+        val swarm: String? = null,
     )
 
     /** One Pokémon (or an item, a fossil say) waiting in a build. [kind] is puzzle, item or spot. */
@@ -76,6 +82,7 @@ class WorldFacts(
                             l.time?.let { addProperty("time", it) }
                             l.minTier?.let { addProperty("tier", it) }
                             if (l.spots) addProperty("spots", true)
+                            l.swarm?.let { addProperty("swarm", it) }
                         }
                     })
                 })
@@ -91,6 +98,10 @@ class WorldFacts(
             }
         })
         add("raids", strings(raids.sorted()))
+        if (only.isNotEmpty()) add("only", JsonObject().apply { only.forEach { (region, s) -> add(region, strings(s.sorted())) } })
+        if (swarms.isNotEmpty()) add("swarms", JsonObject().apply {
+            swarms.forEach { (region, groups) -> add(region, JsonObject().apply { groups.forEach { (name, s) -> add(name, strings(s)) } }) }
+        })
     }
 
     companion object {
@@ -106,6 +117,11 @@ class WorldFacts(
                     Find(it.text("kind")!!, it.text("what")!!, it.text("place")!!, it.text("region")!!, it.get("level")?.asInt)
                 },
                 raids = o.texts("raids").toSet(),
+                // both missing from an older companion, which just means nothing is held back
+                only = o.getAsJsonObject("only")?.entrySet().orEmpty().associate { (k, v) -> k to v.asJsonArray.mapTo(HashSet()) { it.asString } },
+                swarms = o.getAsJsonObject("swarms")?.entrySet().orEmpty().associate { (region, v) ->
+                    region to v.asJsonObject.entrySet().associate { (name, s) -> name to s.asJsonArray.map { it.asString } }
+                },
             )
         } catch (_: Exception) {
             null
@@ -121,7 +137,7 @@ class WorldFacts(
             listed = o.objects("listed").map { l ->
                 Listed(
                     l.text("species")!!, l.get("mult")?.asDouble ?: 1.0, l.text("context") ?: "grounded", l.text("weather"),
-                    l.text("time"), l.get("tier")?.asInt, l.get("spots")?.asBoolean ?: false,
+                    l.text("time"), l.get("tier")?.asInt, l.get("spots")?.asBoolean ?: false, l.text("swarm"),
                 )
             },
         )

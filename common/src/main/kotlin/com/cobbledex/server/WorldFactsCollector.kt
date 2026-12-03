@@ -64,7 +64,7 @@ object WorldFactsCollector {
                         .values.map { r -> r.openAsReader().use { it.readText() } }
                 },
             ).orEmpty().filter { it.region in reachable }
-            WorldFacts(regions, worlds.dims, places, finds, raids(manager))
+            WorldFacts(regions, worlds.dims, places, finds, raids(manager), terrain?.listedOnly.orEmpty(), terrain?.swarms().orEmpty())
         }
     } catch (e: Exception) {
         log.warn("Could not work out the regions' spawns: {}", e.toString())

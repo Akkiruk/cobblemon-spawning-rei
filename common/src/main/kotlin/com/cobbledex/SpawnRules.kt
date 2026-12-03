@@ -3,6 +3,7 @@ package com.cobbledex
 import com.cobbledex.sync.WorldFacts
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /** Where a spawn can really happen, region by region. Only set on worlds that have [WorldFacts]. */
 data class SpawnWhere(val regions: List<RegionWhere>) {
@@ -39,7 +40,8 @@ data class RegionWhere(val id: String, val name: String?, val places: List<Place
 
 /**
  * [often]: the place makes it much more common. [spots]: only on a few small spots in there. [late]: only
- * in the tougher parts of it. [sky] is weather the place has of its own that the spawn needs.
+ * in the tougher parts of it. [sky] is weather the place has of its own that the spawn needs. [swarm]: only
+ * there on the days its swarm is out.
  */
 data class PlaceHit(
     val name: String,
@@ -48,6 +50,7 @@ data class PlaceHit(
     val spots: Boolean = false,
     val late: Boolean = false,
     val sky: String? = null,
+    val swarm: Swarm? = null,
 ) {
     /** Found all over its region, so it says less about where to go. */
     private val wide: Boolean get() = levels.last - levels.first > 30
@@ -60,9 +63,15 @@ data class PlaceHit(
                 spots = same.all { it.spots },
                 late = same.all { it.late },
                 sky = same.map { it.sky }.distinct().singleOrNull(),
+                swarm = same.map { it.swarm }.distinct().singleOrNull(),
             )
         }.sortedWith(compareByDescending<PlaceHit> { it.often }.thenBy { it.wide }.thenBy { it.levels.first }.thenBy { it.name })
     }
+}
+
+/** One of a swarm [group] that takes turns. Same pick as CobbleTerrain's, a sixth of the group each world day. */
+data class Swarm(val name: String, val group: List<String>, val species: String) {
+    fun outOn(day: Long): Boolean = species in group.shuffled(Random(day * 31 + name.hashCode())).take((group.size + 5) / 6)
 }
 
 private fun join(a: IntRange, b: IntRange) = minOf(a.first, b.first)..maxOf(a.last, b.last)
@@ -194,6 +203,8 @@ class SpawnRules(
         // herds don't get the place's help
         val entry = if (s.herd != null) null else listed(place, s)
         val ours = s.id.startsWith(OURS)
+        // the region's rare ones only come from CobbleTerrain's and ctbuilds' own entries here
+        if (!ours && !s.id.startsWith(BUILDS) && flat(s.pokemon) in facts.only[place.region].orEmpty()) return null
         if (ours && entry?.minTier != null && place.tier != null && place.tier < entry.minTier) return null
 
         val levels = if (place.levels == null) own else levels(s, own, place.levels) ?: return null
@@ -203,6 +214,11 @@ class SpawnRules(
             spots = entry?.spots == true,
             late = ours && entry?.minTier != null && place.tier == null,
             sky = place.sky?.takeIf { wet && s.weather.isRaining == true },
+            // a group of one is out every day
+            swarm = entry?.swarm?.let { name ->
+                val group = facts.swarms[place.region]?.get(name).orEmpty()
+                Swarm(name, group, entry.species.trim().substringBefore(' ').substringAfter(':').lowercase()).takeIf { group.size > 1 }
+            },
         )
     }
 
@@ -234,6 +250,7 @@ class SpawnRules(
     companion object {
         /** Spawn entries CobbleTerrain writes itself. */
         private const val OURS = "cobbleterrain/"
+        private const val BUILDS = "ctbuilds/"
         private const val ELSEWHERE = "elsewhere"
         private const val OVERWORLD = "minecraft:overworld"
         private val WET = setOf("rain", "snow", "thunder")

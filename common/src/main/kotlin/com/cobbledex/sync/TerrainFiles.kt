@@ -70,6 +70,29 @@ class TerrainFiles(
         return out
     }
 
+    /** Per region, the species that only spawn from the places listing them. */
+    val listedOnly: Map<String, Set<String>>
+        get() = tiers.mapValues { (_, t) -> t.getAsJsonArray("listed_only")?.mapTo(HashSet()) { it.asString }.orEmpty() }
+            .filter { (region, l) -> region.isNotEmpty() && l.isNotEmpty() }
+
+    /**
+     * Per region, every species in each swarm group. Gathered and keyed the way CobbleTerrain does it,
+     * otherwise the day's pick comes out different.
+     */
+    fun swarms(): Map<String, Map<String, List<String>>> {
+        val out = HashMap<String, HashMap<String, java.util.TreeSet<String>>>()
+        for ((path, p) in placeJson) {
+            val lists = listOfNotNull(p.getAsJsonObject("species")) + p.objects("rings").mapNotNull { it.getAsJsonObject("species") }
+            for (e in lists.flatMap { it.objects("list") }) {
+                val group = e.text("swarm") ?: continue
+                val species = e.text("species") ?: continue
+                out.getOrPut(path.substringBefore('/'), ::HashMap).getOrPut(group, ::sortedSetOf) +=
+                    species.trim().substringBefore(' ').substringAfter(':').lowercase()
+            }
+        }
+        return out.mapValues { (_, groups) -> groups.mapValues { it.value.toList() } }
+    }
+
     // the ring marked self is the place's own biome
     private fun isSelf(ring: JsonObject) = ring.get("self")?.asBoolean == true
 
@@ -96,6 +119,7 @@ class TerrainFiles(
                     time = e.text("time"),
                     minTier = e.get("min_tier")?.int(),
                     spots = e.has("only_at"),
+                    swarm = e.text("swarm"),
                 )
             },
         )

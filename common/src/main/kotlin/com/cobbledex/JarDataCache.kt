@@ -374,7 +374,7 @@ object JarDataCache {
                 if (!Files.isDirectory(dir)) emptyList() else Files.list(dir).use { list -> list.toList() }.map(Files::readString)
             },
         )
-        WorldFacts(places = terrain.places(), finds = finds)
+        WorldFacts(places = terrain.places(), finds = finds, only = terrain.listedOnly, swarms = terrain.swarms())
     } catch (e: Exception) {
         DebugLog.warn("JarDataCache: could not read the world's places: ${e.message}")
         null

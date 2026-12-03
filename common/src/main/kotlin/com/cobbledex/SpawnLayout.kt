@@ -20,6 +20,8 @@ import net.minecraft.tags.TagKey
 
 /** Biome tags and mod names as this client sees them, for [SpawnPlaces]. */
 object ClientPlaces : SpawnPlaces.Lookup {
+    override fun day(): Long? = Minecraft.getInstance().level?.dayTime?.let { Math.floorDiv(it, 24000L) }
+
     // Search aliases ask about the same few tags for every species, so remember them per world.
     @Volatile private var cachedFor: Any? = null
     private val cache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
@@ -285,6 +287,7 @@ object SpawnLayout {
         if (place.spots) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.spots")))
         if (place.late) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.late")))
         place.sky?.let { add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.sky_$it"))) }
+        place.swarm?.let { add(Component.literal("§e" + SpawnPlaces.swarmNote(it, ClientPlaces.day()))) }
     }
 
     fun buildSpawnLayout(data: SpawnRecipeData): SpawnLayoutResult {

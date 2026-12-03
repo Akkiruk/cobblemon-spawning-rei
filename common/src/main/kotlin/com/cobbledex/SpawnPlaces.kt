@@ -16,6 +16,8 @@ object SpawnPlaces {
         /** Biome ids in a biome tag, or null when there is nothing to read them from yet. */
         fun tagMembers(tag: String): List<String>?
         fun modName(namespace: String): String?
+        /** The world's day, for swarms. Null outside a world. */
+        fun day(): Long? = null
     }
 
     /** [LAND] is a region's land outside its named places, or all of a region that names none. */
@@ -109,7 +111,7 @@ object SpawnPlaces {
 
     /** Where one spawn happens, as places. Never empty. */
     fun placesFor(spawn: SpawnInfo, lookup: Lookup): List<Place> {
-        spawn.where?.let { where -> regionPlaces(where).takeIf { it.isNotEmpty() }?.let { return it } }
+        spawn.where?.let { where -> regionPlaces(where, lookup.day()).takeIf { it.isNotEmpty() }?.let { return it } }
         if (spawn.structures.isNotEmpty()) return spawn.structures.map { structurePlace(it, lookup) }.distinctBy { it.key }
         val split = SpawnPageModel.splitBiomes(spawn.biomes)
         if (split.climateOrConcrete.isNotEmpty()) {
@@ -124,13 +126,22 @@ object SpawnPlaces {
         return listOf(dimensionPlace(null, "overworld"))
     }
 
+    fun swarmNote(swarm: Swarm, day: Long?): String = tr(
+        when {
+            day == null -> "cobbledex-rei-emi-jei.spawn.where.swarm"
+            swarm.outOn(day) -> "cobbledex-rei-emi-jei.spawn.where.swarm_today"
+            else -> "cobbledex-rei-emi-jei.spawn.where.swarm_not_today"
+        }
+    )
+
     /** The region's named places, then the rest of its land where the spawn's biomes reach. */
-    fun regionPlaces(where: SpawnWhere): List<Place> = where.regions.flatMap { r ->
+    fun regionPlaces(where: SpawnWhere, day: Long? = null): List<Place> = where.regions.flatMap { r ->
         r.places.map { p ->
             val notes = listOfNotNull(
                 tr("cobbledex-rei-emi-jei.spawn.where.spots").takeIf { p.spots },
                 tr("cobbledex-rei-emi-jei.spawn.where.late").takeIf { p.late },
                 p.sky?.let { tr("cobbledex-rei-emi-jei.spawn.where.sky_$it") },
+                p.swarm?.let { swarmNote(it, day) },
             )
             Place("p:${r.id}/${p.name}", capital(r.displayName), capital(p.name), Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
         } + listOfNotNull(
