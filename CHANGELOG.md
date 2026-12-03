@@ -2,6 +2,12 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.8] - 2026-12-02
+
+### Spawns
+- With CobbleTerrain, a region's rarer Pokémon only show up at the places that list them. CobbleDex used to show their normal spawns all over that region anyway. Those are hidden now, only the real places are left.
+- Swarm Pokémon take turns, so a place that has one doesn't always have it. Those places say "Swarms some days" when you hover them, and whether it's out today or not.
+
 ## [2.33.7] - 2026-12-01
 
 ### Spawns
