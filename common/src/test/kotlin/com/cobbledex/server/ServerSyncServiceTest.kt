@@ -383,10 +383,50 @@ class ServerSyncServiceTest {
         s.handleRequest(alice, "alice", request()); drain(s)
         val first = t.headers(alice).single().hash
 
-        s.setSnapshot(files(2))
+        s.setSnapshot(files(2)); drain(s)
         now += 61_000; t.sent.clear()
         s.handleRequest(alice, "alice", request()); drain(s)
         assertTrue(t.headers(alice).single().hash != first)
+    }
+
+    @Test
+    fun aReloadSendsTheNewDataToWhoeverAskedEvenInsideTheCooldown() {
+        val t = FakeTransport().awareOf(alice, bob)
+        val s = service(t)
+        s.handleRequest(alice, "alice", request()); drain(s)
+        val first = t.headers(alice).single().hash
+        t.sent.clear()
+
+        s.setSnapshot(files(2)); drain(s)
+        val header = t.headers(alice).single()
+        assertEquals(SyncProtocol.STATUS_INCOMING, header.status)
+        assertTrue(header.hash != first)
+        assertEquals(3, assertNotNull(receive(t, alice)).fileCount)
+        // bob never asked
+        assertTrue(t.to(bob).isEmpty())
+
+        // a reload that changes nothing sends nothing
+        t.sent.clear()
+        s.setSnapshot(files(2)); drain(s)
+        assertTrue(t.sent.isEmpty())
+
+        // gone players and players who dropped the channel are left alone
+        s.onDisconnect(alice)
+        s.setSnapshot(files(3)); drain(s)
+        assertTrue(t.sent.isEmpty())
+    }
+
+    @Test
+    fun aReloadDuringATransferStartsItOverWithTheNewData() {
+        val t = FakeTransport().awareOf(alice)
+        val s = service(t, data = noisy(60))
+        s.handleRequest(alice, "alice", request())
+        s.tick()
+        assertTrue(s.activeTransfers() == 1)
+        t.sent.clear()
+
+        s.setSnapshot(files(2)); drain(s)
+        assertEquals(3, assertNotNull(receive(t, alice)).fileCount)
     }
 
     @Test

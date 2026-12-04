@@ -10,13 +10,12 @@ Cobblemon syncs species, moves and (1.8+) TM/egg moves to clients, but never syn
 
 Goals
 - Give a CobbleDex client the data above from the server, filtered and compressed.
-- Keep the server footprint small: no dependency on Cobblemon, one request/response exchange, nothing pushed unasked.
+- Keep the server footprint small: no dependency on Cobblemon, one request/response exchange, nothing pushed to a client that never asked.
 - Never kick a player. Not a CobbleDex player, not a player without CobbleDex, not on a mismatch.
 - Behaviour with no companion on the server is exactly what it is today.
 
 Non-goals (v1)
 - Marks, TMs, fossils, type-chart overrides, mega stones (still read locally).
-- Live updates after a datapack reload mid-session (next join picks them up).
 - Anything that changes gameplay or writes to the world.
 
 ## 3. Tested facts (Fabric 1.21.1, netprobe, 2026-10-20)
@@ -40,7 +39,7 @@ The last time this was tried, the kicks came from oversized packets.
 2. Every packet is at most 256 KB by default, and the sender refuses (throws before the wire) to emit anything above 900,000 bytes.
 3. Codecs are trivial: fixed-size header fields, then "the rest of the buffer". They never read past what exists. All parsing happens in the handler, which may throw safely.
 4. Channel ids carry a version (`..._v1`). A layout change means a new id, never a new layout under an old id.
-5. Nothing is sent unless the client asked, and only to that client.
+5. Nothing is sent unless the client asked, and only to that client. After a `/reload` a client that asked earlier in the session gets the new data again, unless it already has it.
 6. Client handlers catch everything and fall back to local data.
 
 ## 5. Components
@@ -160,7 +159,7 @@ Skipping what the client already has:
 | Client disconnects mid-stream | server stops sending, frees the transfer |
 | Request spam | cooldown, one counter line |
 | Payload over `maxPayloadMB` | status 2, nothing sent |
-| Server reload mid-transfer | transfer finishes with the old snapshot, next join gets the new |
+| Server reload mid-transfer | the transfer starts over with the new snapshot |
 | Handler throws | caught and logged, local data used |
 
 ## 11. Test plan (real server + mcdev client)

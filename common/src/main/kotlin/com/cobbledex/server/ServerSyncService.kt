@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The server half of the sync. Answers a request from a client that asked for it, with the server's
- * data files, and never sends anything unasked (docs/SERVER_COMPANION.md, "Hard rules").
+ * data files, and never sends anything unasked (docs/SERVER_COMPANION.md, "Hard rules"). After a reload
+ * the new data goes again to whoever asked this session, since their copy is out of date.
  *
  * All methods except the build job run on the server thread. The transport and the executor are
  * injected so the whole behaviour is testable without a Minecraft server.
@@ -39,7 +40,8 @@ class ServerSyncService(
         var next = 0
     }
 
-    private class Waiting(val player: UUID, val name: String, val cachedHash: Long)
+    /** [resend]: nobody asked just now, it's new data after a reload for someone who asked before. */
+    private class Waiting(val player: UUID, val name: String, val cachedHash: Long, val resend: Boolean = false)
 
     private class Finished(val key: String, val generation: Int, val payload: BuiltPayload?)
 
@@ -58,11 +60,15 @@ class ServerSyncService(
     private val cache = object : LinkedHashMap<String, BuiltPayload>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BuiltPayload>) = size > MAX_CACHED_VARIANTS
     }
-    private val building = HashMap<String, MutableList<Waiting>>()
+    // by generation too, so a resend never waits on a build of the old data
+    private val building = HashMap<Pair<Int, String>, MutableList<Waiting>>()
     private val finished = ConcurrentLinkedQueue<Finished>()
     private val transfers = LinkedHashMap<UUID, Transfer>()
     private val lastRequest = HashMap<UUID, Long>()
     private val lastTransfer = HashMap<UUID, Long>()
+    /** Who asked this session, with their skip key, and the hash we last gave or vouched for. */
+    private val asked = HashMap<UUID, Pair<String, String>>()
+    private val held = HashMap<UUID, Long>()
     private var ticks = 0
 
     /** Counters for the log line and for tests. */
@@ -75,11 +81,18 @@ class ServerSyncService(
 
     /** Replaces the data the server offers. Running transfers finish with the data they started with. */
     fun setSnapshot(files: List<SourceFile>, namespaces: Set<String> = emptySet(), world: JsonObject? = null) {
+        val again = generation > 0
         snapshot = files
         this.namespaces = namespaces
         this.world = world
         generation++
         cache.clear()
+        if (again && config.enabled && files.isNotEmpty()) {
+            for ((player, who) in asked) {
+                if (!transport.canSend(player, SyncChunkPayload.TYPE) || !transport.canSend(player, SyncHeaderPayload.TYPE)) continue
+                serve(who.second, Waiting(player, who.first, held[player] ?: 0L, resend = true))
+            }
+        }
         log.info("CobbleDex sync: {} data files ready to offer", files.size)
         val byPack = files.groupingBy { it.packId }.eachCount().entries.sortedByDescending { it.value }
         log.info("CobbleDex sync: files per source pack: {}", byPack.take(10).joinToString { "${it.key.takeLast(40)}=${it.value}" })
@@ -125,19 +138,23 @@ class ServerSyncService(
         val clientMods = SyncRequestBody.parse(request.body).orEmpty()
         val skipMods = serverMods.filter { (id, version) -> "$id@$version" in clientMods }.keys
         val key = skipMods.sorted().joinToString(",")
-        val waiting = Waiting(player, name, request.cachedHash)
+        asked[player] = name to key
+        serve(key, Waiting(player, name, request.cachedHash))
+    }
 
+    private fun serve(key: String, waiting: Waiting) {
         val ready = cache[key]
         if (ready != null) {
             respond(waiting, ready)
             return
         }
-        val pending = building[key]
+        val pending = building[generation to key]
         if (pending != null) {
             pending.add(waiting)
             return
         }
-        building[key] = mutableListOf(waiting)
+        building[generation to key] = mutableListOf(waiting)
+        val skipMods = key.split(',').filter { it.isNotEmpty() }.toSet()
         val files = snapshot
         val knownNamespaces = namespaces
         val facts = world
@@ -172,7 +189,7 @@ class ServerSyncService(
         pendingSnapshot.getAndSet(null)?.let { (files, namespaces, world) -> setSnapshot(files, namespaces, world) }
         while (true) {
             val done = finished.poll() ?: break
-            val waiters = building.remove(done.key).orEmpty()
+            val waiters = building.remove(done.generation to done.key).orEmpty()
             val payload = done.payload
             if (payload == null) {
                 waiters.forEach { transport.send(it.player, SyncHeaderPayload.refused()) }
@@ -207,6 +224,8 @@ class ServerSyncService(
     fun onDisconnect(player: UUID) {
         transfers.remove(player)
         lastRequest.remove(player)
+        asked.remove(player)
+        held.remove(player)
         // lastTransfer stays: a player who reconnects in a loop must not get a fresh transfer every time.
     }
 
@@ -214,12 +233,16 @@ class ServerSyncService(
 
     private fun respond(w: Waiting, payload: BuiltPayload) {
         if (payload.hash == w.cachedHash) {
-            transport.send(w.player, SyncHeaderPayload.unchanged(payload.hash))
-            requestsServed++
+            // a reload that changed nothing for them needs no word at all
+            if (!w.resend) {
+                transport.send(w.player, SyncHeaderPayload.unchanged(payload.hash))
+                held[w.player] = payload.hash
+                requestsServed++
+            }
             return
         }
         val lastSent = lastTransfer[w.player]
-        if (lastSent != null && clock() - lastSent < config.cooldownMs) {
+        if (!w.resend && lastSent != null && clock() - lastSent < config.cooldownMs) {
             transport.send(w.player, SyncHeaderPayload.refused())
             requestsIgnored++
             return
@@ -237,6 +260,7 @@ class ServerSyncService(
         }
         transfers[w.player] = Transfer(payload, chunkBytes, chunks)
         lastTransfer[w.player] = clock()
+        held[w.player] = payload.hash
         requestsServed++
         log.info("CobbleDex sync: sending {} KB in {} chunks to {}", payload.compressed.size / 1024, chunks, w.name)
     }
