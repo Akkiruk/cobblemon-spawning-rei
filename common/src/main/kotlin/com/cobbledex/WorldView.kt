@@ -43,7 +43,10 @@ object WorldView {
 
     fun consumeChange(): Boolean = changed.also { if (it) changed = false }
 
-    /** Hosting the world means nobody sends these, so ask our own server. Sampling the levels takes a few seconds. */
+    /**
+     * Hosting the world means nobody sends these, so ask our own server. Sampling the levels takes a few seconds.
+     * Runs again after a `/reload` there.
+     */
     fun onJoin() {
         val server = LocalDataSource.localServer() ?: return
         if (!WorldFactsCollector.wanted()) return
@@ -53,8 +56,10 @@ object WorldView {
                 worlds.wild
                 if (LocalDataSource.localServer() !== server) return@Thread
                 LocalDataSource.withLocalResourceManager { manager ->
-                    val species = PokemonSpecies.implemented.associate { it.resourceIdentifier.path to it.nationalPokedexNumber }
-                    hosted = WorldFactsCollector.collect(manager, worlds, PlatformHelper.getConfigDir(), species)
+                    val all = PokemonSpecies.implemented
+                    val species = all.associate { it.resourceIdentifier.path to it.nationalPokedexNumber }
+                    val legends = all.filter { s -> s.labels.any { it in WorldFactsCollector.LEGEND } }.mapTo(HashSet()) { it.resourceIdentifier.path }
+                    hosted = WorldFactsCollector.collect(manager, worlds, PlatformHelper.getConfigDir(), species, legends)
                     changed = hosted != null
                 }
             } catch (e: Exception) {

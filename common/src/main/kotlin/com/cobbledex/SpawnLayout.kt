@@ -265,6 +265,7 @@ object SpawnLayout {
         if (where.places.isNotEmpty() && where.places.all { it.spots }) {
             layout.wrapped(x, tr("cobbledex-rei-emi-jei.spawn.where.spots"), width, 0xFFCC9999.toInt())
         }
+        for (beat in where.regions.mapNotNull { it.beat }.distinct()) layout.wrapped(x, SpawnPlaces.beatNote(beat), width, 0xFFCC9999.toInt())
         val other = where.regions.filter { it.other }
         if (other.isEmpty()) return
         val levels = other.map { it.otherLevels }
@@ -285,9 +286,11 @@ object SpawnLayout {
         add(Component.literal("§7" + levelText(rangeText(place.levels))))
         if (place.often) add(Component.literal("§6" + tr("cobbledex-rei-emi-jei.spawn.where.often")))
         if (place.spots) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.spots")))
-        if (place.late) add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.late")))
+        if (place.late) add(Component.literal("§7" + SpawnPlaces.lateNote(place.badges)))
         place.sky?.let { add(Component.literal("§7" + tr("cobbledex-rei-emi-jei.spawn.where.sky_$it"))) }
         place.swarm?.let { add(Component.literal("§e" + SpawnPlaces.swarmNote(it, ClientPlaces.day()))) }
+        place.mix?.let { add(Component.literal("§7" + SpawnPlaces.foreignNote(it))) }
+        place.cut?.let(SpawnPlaces::starterNote)?.let { add(Component.literal("§7" + it)) }
     }
 
     fun buildSpawnLayout(data: SpawnRecipeData): SpawnLayoutResult {

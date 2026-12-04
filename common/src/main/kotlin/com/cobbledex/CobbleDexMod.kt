@@ -1,6 +1,7 @@
 package com.cobbledex
 
 import com.cobbledex.config.CobbleDexConfig
+import com.cobbledex.server.ServerSyncRuntime
 import com.cobbledex.sync.ClientSync
 import org.slf4j.LoggerFactory
 
@@ -115,6 +116,7 @@ object CobbleDexMod {
         tickCounter = 0
         PokemonSpriteAtlas.resetEnsureAttempt()
         refreshLocalDatapackLayer()
+        ServerSyncRuntime.localReload = WorldView::onJoin
         WorldView.onJoin()
     }
 

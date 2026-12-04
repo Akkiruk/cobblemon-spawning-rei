@@ -75,6 +75,15 @@ class TerrainFiles(
         get() = tiers.mapValues { (_, t) -> t.getAsJsonArray("listed_only")?.mapTo(HashSet()) { it.asString }.orEmpty() }
             .filter { (region, l) -> region.isNotEmpty() && l.isNotEmpty() }
 
+    val tierSteps: Map<String, List<WorldFacts.Tier>>
+        get() = tiers.mapValues { (_, t) ->
+            t.objects("tiers").mapNotNull { o ->
+                val tier = o.get("tier")?.int() ?: return@mapNotNull null
+                val levels = o.getAsJsonArray("levels") ?: return@mapNotNull null
+                WorldFacts.Tier(tier, levels[1].asInt, o.get("badges")?.int() ?: 0)
+            }.sortedBy { it.tier }
+        }.filter { (region, l) -> region.isNotEmpty() && l.isNotEmpty() }
+
     /**
      * Per region, every species in each swarm group. Gathered and keyed the way CobbleTerrain does it,
      * otherwise the day's pick comes out different.

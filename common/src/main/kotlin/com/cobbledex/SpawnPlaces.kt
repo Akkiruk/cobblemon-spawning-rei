@@ -1,5 +1,7 @@
 package com.cobbledex
 
+import kotlin.math.roundToInt
+
 /**
  * Turns spawns into places a player can go look for, each filed under a region heading.
  *
@@ -38,6 +40,8 @@ object SpawnPlaces {
         val often: Boolean = false,
         /** What the region says about this place: hidden spots, deeper in only, its own weather. */
         val notes: List<String> = emptyList(),
+        /** What the spawn's weight is multiplied by here. */
+        val scale: Double = 1.0,
     )
 
     /** One way to meet the species at one place: a natural spawn or a special source. */
@@ -134,22 +138,52 @@ object SpawnPlaces {
         }
     )
 
+    fun lateNote(badges: Int?): String =
+        if (badges == null) tr("cobbledex-rei-emi-jei.spawn.where.late") else tr("cobbledex-rei-emi-jei.spawn.where.late_badges", badges)
+
+    /** Open mode, a species from another region at [scale] times its weight. */
+    fun foreignNote(scale: Double?): String {
+        val x = (scale ?: 1.0).coerceAtLeast(0.001)
+        return when {
+            x <= 0.67 -> tr("cobbledex-rei-emi-jei.spawn.where.foreign_rarer", (1 / x).roundToInt())
+            x >= 1.5 -> tr("cobbledex-rei-emi-jei.spawn.where.foreign_more", x.roundToInt())
+            else -> tr("cobbledex-rei-emi-jei.spawn.where.foreign")
+        }
+    }
+
+    fun starterNote(cut: Double): String? =
+        if (cut > 0.67) null else tr("cobbledex-rei-emi-jei.spawn.where.starter", (1 / cut.coerceAtLeast(0.001)).roundToInt())
+
+    fun beatNote(beat: String): String =
+        if (beat.isEmpty()) tr("cobbledex-rei-emi-jei.spawn.where.champion_any") else tr("cobbledex-rei-emi-jei.spawn.where.champion", capital(beat))
+
     /** The region's named places, then the rest of its land where the spawn's biomes reach. */
     fun regionPlaces(where: SpawnWhere, day: Long? = null): List<Place> = where.regions.flatMap { r ->
+        val beat = r.beat?.let(::beatNote)
         r.places.map { p ->
             val notes = listOfNotNull(
                 tr("cobbledex-rei-emi-jei.spawn.where.spots").takeIf { p.spots },
-                tr("cobbledex-rei-emi-jei.spawn.where.late").takeIf { p.late },
+                lateNote(p.badges).takeIf { p.late },
                 p.sky?.let { tr("cobbledex-rei-emi-jei.spawn.where.sky_$it") },
                 p.swarm?.let { swarmNote(it, day) },
+                p.mix?.let(::foreignNote),
+                p.cut?.let(::starterNote),
+                beat,
             )
-            Place("p:${r.id}/${p.name}", capital(r.displayName), capital(p.name), Kind.REGION, "", levels = rangeText(p.levels), often = p.often, notes = notes)
+            Place(
+                "p:${r.id}/${p.name}", capital(r.displayName), capital(p.name), Kind.REGION, "", levels = rangeText(p.levels),
+                often = p.often, notes = notes, scale = (p.mix ?: 1.0) * (p.cut ?: 1.0),
+            )
         } + listOfNotNull(
-            when {
-                !r.other -> null
+            if (!r.other) null else {
+                val notes = listOfNotNull(foreignNote(r.otherMix).takeIf { r.foreign }, beat)
+                val scale = r.otherMix ?: 1.0
                 // a region with no places of its own reads best next to the other ones like it
-                r.places.isEmpty() -> Place("x:${r.id}", tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in"), capital(r.displayName), Kind.LAND, "", levels = rangeText(r.otherLevels))
-                else -> Place("x:${r.id}", capital(r.displayName), capital(r.otherName), Kind.LAND, "", levels = rangeText(r.otherLevels))
+                if (r.places.isEmpty()) Place(
+                    "x:${r.id}", tr("cobbledex-rei-emi-jei.spawn.where.anywhere_in"), capital(r.displayName), Kind.LAND, "",
+                    levels = rangeText(r.otherLevels), notes = notes, scale = scale,
+                )
+                else Place("x:${r.id}", capital(r.displayName), capital(r.otherName), Kind.LAND, "", levels = rangeText(r.otherLevels), notes = notes, scale = scale)
             }
         )
     }
@@ -256,7 +290,7 @@ object SpawnPlaces {
                 for (place in placesFor(s, lookup)) {
                     // a habitat row is already named after the habitat
                     val own = if (place.kind == Kind.HABITAT) hints - habitatHint else hints
-                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight, place.levels ?: s.levelRange.ifBlank { null }, own.filterNotNull() + place.notes))
+                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight * place.scale.toFloat(), place.levels ?: s.levelRange.ifBlank { null }, own.filterNotNull() + place.notes))
                 }
             }
         }

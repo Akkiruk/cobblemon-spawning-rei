@@ -39,9 +39,14 @@ object ServerSyncRuntime {
         }
     }
 
-    /** After `/reload`. Clients that already hold data keep it until they rejoin. */
+    /** A hosted world's client reads its own server, it's told here. */
+    @Volatile
+    var localReload: (() -> Unit)? = null
+
+    /** After `/reload`. The new data goes out again to everyone who asked for it, see [ServerSyncService.setSnapshot]. */
     fun onReload(server: MinecraftServer) {
         if (service != null) collectNow = server
+        else if (!server.isDedicatedServer) localReload?.invoke()
     }
 
     /**
@@ -60,7 +65,9 @@ object ServerSyncRuntime {
                 val started = System.nanoTime()
                 val files = ResourceCollector.collect(manager)
                 log.info("CobbleDex sync: read {} data files in {} ms", files.size, (System.nanoTime() - started) / 1_000_000)
-                val facts = worlds?.let { WorldFactsCollector.collect(manager, it, PlatformHelper.getConfigDir(), WorldFactsCollector.species(files)) }
+                val facts = worlds?.let {
+                    WorldFactsCollector.collect(manager, it, PlatformHelper.getConfigDir(), WorldFactsCollector.species(files), WorldFactsCollector.legends(files))
+                }
                 s.submitSnapshot(files, namespaces, facts?.toJson())
             } catch (e: Throwable) {
                 log.warn("CobbleDex sync could not read the server data: {}", e.toString())

@@ -23,8 +23,21 @@ data class SpawnWhere(val regions: List<RegionWhere>) {
     }
 }
 
-/** [other] is land of the region with no named place, or all of it when it has none. */
-data class RegionWhere(val id: String, val name: String?, val places: List<PlaceHit>, val other: Boolean, val otherLevels: IntRange) {
+/**
+ * [other] is land of the region with no named place, or all of it when it has none. In open mode [foreign]
+ * is a species from another region, at [otherMix] times its weight out on that land. [beat] names the
+ * champion to beat first, "" for any.
+ */
+data class RegionWhere(
+    val id: String,
+    val name: String?,
+    val places: List<PlaceHit>,
+    val other: Boolean,
+    val otherLevels: IntRange,
+    val foreign: Boolean = false,
+    val otherMix: Double? = null,
+    val beat: String? = null,
+) {
 
     val displayName: String get() = name ?: SpawnDisplayHelper.formatDimension(id)
 
@@ -35,13 +48,17 @@ data class RegionWhere(val id: String, val name: String?, val places: List<Place
         places = PlaceHit.merge(places + o.places),
         other = other || o.other,
         otherLevels = if (!other) o.otherLevels else if (!o.other) otherLevels else join(otherLevels, o.otherLevels),
+        foreign = foreign && o.foreign,
+        otherMix = listOfNotNull(otherMix, o.otherMix).maxOrNull(),
+        beat = beat ?: o.beat,
     )
 }
 
 /**
  * [often]: the place makes it much more common. [spots]: only on a few small spots in there. [late]: only
- * in the tougher parts of it. [sky] is weather the place has of its own that the spawn needs. [swarm]: only
- * there on the days its swarm is out.
+ * in the tougher parts of it, from about [badges] in. [sky] is weather the place has of its own that the spawn
+ * needs. [swarm]: only there on the days its swarm is out. [mix] is open mode's multiplier for a species from
+ * another region, [cut] CobbleTerrain's for a starter.
  */
 data class PlaceHit(
     val name: String,
@@ -51,6 +68,9 @@ data class PlaceHit(
     val late: Boolean = false,
     val sky: String? = null,
     val swarm: Swarm? = null,
+    val badges: Int? = null,
+    val mix: Double? = null,
+    val cut: Double? = null,
 ) {
     /** Found all over its region, so it says less about where to go. */
     private val wide: Boolean get() = levels.last - levels.first > 30
@@ -64,6 +84,9 @@ data class PlaceHit(
                 late = same.all { it.late },
                 sky = same.map { it.sky }.distinct().singleOrNull(),
                 swarm = same.map { it.swarm }.distinct().singleOrNull(),
+                badges = same.mapNotNull { it.badges }.minOrNull(),
+                mix = same.mapNotNull { it.mix }.maxOrNull(),
+                cut = same.firstNotNullOfOrNull { it.cut },
             )
         }.sortedWith(compareByDescending<PlaceHit> { it.often }.thenBy { it.wide }.thenBy { it.levels.first }.thenBy { it.name })
     }
@@ -92,18 +115,30 @@ class SpawnRules(
 ) {
     class Result(val spawns: Map<String, List<SpawnInfo>>, /** Had spawns, has none left. */ val gone: Set<String>)
 
-    /** [biomes] is null when nobody could say what generates there. */
-    private class Zone(val id: String, val name: String?, val dims: List<String>, val roster: Set<String>?, val biomes: Set<String>?)
+    /**
+     * [biomes] is null when nobody could say what generates there. [own] is open mode's list of the region's
+     * own species, [beat] the champion its legendaries wait for ("" any).
+     */
+    private class Zone(
+        val id: String, val name: String?, val dims: List<String>, val roster: Set<String>?, val biomes: Set<String>?,
+        val own: Set<String>? = null, val beat: String? = null,
+    )
+
+    private val open = facts.mode == "open"
 
     private val zones: List<Zone> = run {
         val owned = facts.regions.flatMap { it.dims }.toSet()
         val regions = facts.regions.map { r ->
-            Zone(r.id, r.name, r.dims, r.roster, if (facts.dims.isEmpty()) null else r.dims.flatMap { facts.dims[it].orEmpty() }.toSet())
+            Zone(
+                r.id, r.name, r.dims, r.roster, if (facts.dims.isEmpty()) null else r.dims.flatMap { facts.dims[it].orEmpty() }.toSet(),
+                own = r.own.takeIf { open }, beat = if (!open) null else if (r.champion) r.name else "",
+            )
         }
         val rest = facts.dims.filterKeys { it !in owned }.map { (dim, biomes) ->
             // CobbleTerrain without CobbleRegions: the overworld can still be a region
             val region = biomes.mapNotNull { facts.places[it]?.region }.distinct().singleOrNull()
-            Zone(dim, region?.let(facts::regionName), listOf(dim), null, biomes)
+            // outside every region a legendary needs any champion beaten
+            Zone(dim, region?.let(facts::regionName), listOf(dim), null, biomes, beat = "".takeIf { open })
         }
         // nobody to ask about dimensions, so the places themselves say which regions there are
         val guessed = if (facts.dims.isNotEmpty()) emptyList()
@@ -156,15 +191,25 @@ class SpawnRules(
 
     private fun permits(z: Zone, species: String, aspects: String): Boolean {
         val roster = z.roster ?: return true
-        val form = regionalForm(aspects)
-        return (if (form == null) flat(species) else "${flat(species)}:$form") in roster
+        return key(species, aspects) in roster
     }
+
+    private fun key(species: String, aspects: String): String {
+        val form = regionalForm(aspects)
+        return if (form == null) flat(species) else "${flat(species)}:$form"
+    }
+
+    // a herd counts as the region's own or as a legendary the way CobbleRegions takes it, by any member
+    private fun any(s: SpawnInfo, test: (String, String) -> Boolean): Boolean =
+        s.herd?.members?.any { test(it.species, it.formAspects) } ?: test(s.pokemon, s.formAspects)
 
     private fun region(s: SpawnInfo, z: Zone): RegionWhere? {
         if (s.dimensions.isNotEmpty() && z.dims.isNotEmpty() && s.dimensions.none { it in z.dims }) return null
         val own = range(s.levelRange)
+        val foreign = z.own != null && !any(s) { sp, a -> key(sp, a) in z.own }
+        val beat = z.beat?.takeIf { any(s) { sp, _ -> flat(sp) in facts.legends } }
         // habitats have their own spawner, which none of the place rules touch
-        if (s.habitat != null && s.biomes.isEmpty()) return RegionWhere(z.id, z.name, emptyList(), true, own)
+        if (s.habitat != null && s.biomes.isEmpty()) return RegionWhere(z.id, z.name, emptyList(), true, own, foreign, beat = beat)
 
         val wanted = biomes(s)
         val here = when {
@@ -174,12 +219,20 @@ class SpawnRules(
         }
         var other = here == null
         val hits = ArrayList<PlaceHit>()
+        val mixes = ArrayList<Double>()
+        val mix = facts.mix[z.id].orEmpty()
         for (biome in here.orEmpty()) {
+            val scale = mix[biome]?.get(s.bucket) ?: 1.0
             val place = facts.places[biome]
-            if (place == null) other = true else hit(s, place, own)?.let { hits += it }
+            if (place == null) {
+                other = true
+                mixes += scale
+            } else hit(s, biome, place, own)?.let { hits += it.copy(mix = scale.takeIf { foreign }) }
         }
         if (hits.isEmpty() && !other) return null
-        return RegionWhere(z.id, z.name, PlaceHit.merge(hits), other, own)
+        // rough odds are enough for the land between places, its biomes each get their own
+        val otherMix = if (!foreign) null else mixes.ifEmpty { listOf(1.0) }.average()
+        return RegionWhere(z.id, z.name, PlaceHit.merge(hits), other, own, foreign, otherMix, beat)
     }
 
     private fun biomes(s: SpawnInfo): Set<String>? {
@@ -194,7 +247,7 @@ class SpawnRules(
         }
     }
 
-    private fun hit(s: SpawnInfo, place: WorldFacts.Place, own: IntRange): PlaceHit? {
+    private fun hit(s: SpawnInfo, biome: String, place: WorldFacts.Place, own: IntRange): PlaceHit? {
         val wet = place.sky in WET
         if (place.sky != null && place.skyAlways) {
             if (s.weather.isRaining != null && s.weather.isRaining != wet) return null
@@ -203,16 +256,38 @@ class SpawnRules(
         // herds don't get the place's help
         val entry = if (s.herd != null) null else listed(place, s)
         val ours = s.id.startsWith(OURS)
+        val local = ours || s.id.startsWith(BUILDS)
+        val key = flat(s.pokemon)
         // the region's rare ones only come from CobbleTerrain's and ctbuilds' own entries here
-        if (!ours && !s.id.startsWith(BUILDS) && flat(s.pokemon) in facts.only[place.region].orEmpty()) return null
-        if (ours && entry?.minTier != null && place.tier != null && place.tier < entry.minTier) return null
+        if (!local && key in facts.only[place.region].orEmpty()) return null
+
+        // CobbleTerrain's gate. A listed min_tier wins, for the pack's spawns too when the species is a
+        // strong one; listed without one it's wanted early, only the legendary sort still waits
+        val gate = facts.gate[key]?.let { level ->
+            val tiers = facts.tiers[place.region].orEmpty()
+            tiers.firstOrNull { it.top >= level }?.tier ?: tiers.lastOrNull()?.tier
+        }
+        val min = entry?.minTier
+        val need = when {
+            min != null -> min.takeIf { ours || gate != null }
+            entry != null && key !in facts.legends -> null
+            else -> gate
+        }
+        if (need != null && place.tier != null && place.tier < need) return null
+
+        // the pack's starters only where the biome suits their type, water ones anywhere in the water
+        val element = facts.starters[key]?.takeIf { !local }
+        if (element != null && !(element == "water" && s.context != "grounded") && element !in facts.fits[biome].orEmpty()) return null
 
         val levels = if (place.levels == null) own else levels(s, own, place.levels) ?: return null
+        val late = need != null && place.tier == null
         return PlaceHit(
             place.name, levels,
             often = entry != null && entry.mult > 1.0,
             spots = entry?.spots == true,
-            late = ours && entry?.minTier != null && place.tier == null,
+            late = late,
+            badges = facts.tiers[place.region]?.firstOrNull { it.tier == need }?.badges?.takeIf { late && it > 0 },
+            cut = facts.starterMult.takeIf { element != null },
             sky = place.sky?.takeIf { wet && s.weather.isRaining == true },
             // a group of one is out every day
             swarm = entry?.swarm?.let { name ->

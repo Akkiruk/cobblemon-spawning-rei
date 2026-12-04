@@ -19,9 +19,35 @@ class WorldFacts(
     val only: Map<String, Set<String>> = emptyMap(),
     /** Region to its swarm groups, each with every species in it, sorted. */
     val swarms: Map<String, Map<String, List<String>>> = emptyMap(),
+    /** CobbleRegions' spawn_mode, "open" or "regional". Null from a server too old to have one. */
+    val mode: String? = null,
+    /** Open mode: region, biome, bucket, to what another region's species get their weight multiplied by there. */
+    val mix: Map<String, Map<String, Map<String, Double>>> = emptyMap(),
+    /** Legendaries, mythicals, ultra beasts and paradox Pokémon. */
+    val legends: Set<String> = emptySet(),
+    /** CobbleTerrain's progress gate: species to the wild level it waits for. */
+    val gate: Map<String, Int> = emptyMap(),
+    val tiers: Map<String, List<Tier>> = emptyMap(),
+    /** Starter lines to grass, fire or water, and which of those each place biome suits on land. */
+    val starters: Map<String, String> = emptyMap(),
+    val fits: Map<String, Set<String>> = emptyMap(),
+    val starterMult: Double = 0.25,
 ) {
-    /** [roster] holds `species` and `species:alolan` keys; null lets everything spawn. */
-    class Region(val id: String, val name: String, val dims: List<String>, val roster: Set<String>? = null)
+    /**
+     * [roster] holds `species` and `species:alolan` keys; null lets everything spawn. [own] is the same for
+     * the region's own species in open mode, when it has a list. [champion] false: no champion of its own.
+     */
+    class Region(
+        val id: String,
+        val name: String,
+        val dims: List<String>,
+        val roster: Set<String>? = null,
+        val own: Set<String>? = null,
+        val champion: Boolean = true,
+    )
+
+    /** [top] is the highest wild level in the tier. */
+    class Tier(val tier: Int, val top: Int, val badges: Int)
 
     class Place(
         val name: String,
@@ -61,6 +87,8 @@ class WorldFacts(
                 addProperty("name", r.name)
                 add("dims", strings(r.dims))
                 r.roster?.let { add("roster", strings(it.sorted())) }
+                r.own?.let { add("own", strings(it.sorted())) }
+                if (!r.champion) addProperty("champion", false)
             }
         })
         add("dims", JsonObject().apply { dims.forEach { (dim, biomes) -> add(dim, strings(biomes.sorted())) } })
@@ -102,6 +130,26 @@ class WorldFacts(
         if (swarms.isNotEmpty()) add("swarms", JsonObject().apply {
             swarms.forEach { (region, groups) -> add(region, JsonObject().apply { groups.forEach { (name, s) -> add(name, strings(s)) } }) }
         })
+        mode?.let { addProperty("mode", it) }
+        if (mix.isNotEmpty()) add("mix", JsonObject().apply {
+            mix.forEach { (region, biomes) ->
+                add(region, JsonObject().apply {
+                    biomes.forEach { (biome, buckets) -> add(biome, JsonObject().apply { buckets.forEach { (b, x) -> addProperty(b, x) } }) }
+                })
+            }
+        })
+        if (legends.isNotEmpty()) add("legends", strings(legends.sorted()))
+        if (gate.isNotEmpty()) add("gate", JsonObject().apply { gate.forEach { (s, level) -> addProperty(s, level) } })
+        if (tiers.isNotEmpty()) add("tiers", JsonObject().apply {
+            tiers.forEach { (region, list) ->
+                add(region, JsonArray().apply { list.forEach { t -> add(JsonArray().apply { add(t.tier); add(t.top); add(t.badges) }) } })
+            }
+        })
+        if (starters.isNotEmpty()) {
+            add("starters", JsonObject().apply { starters.forEach { (s, e) -> addProperty(s, e) } })
+            add("fits", JsonObject().apply { fits.forEach { (biome, e) -> add(biome, strings(e.sorted())) } })
+            addProperty("starter_mult", starterMult)
+        }
     }
 
     companion object {
@@ -109,7 +157,12 @@ class WorldFacts(
         fun fromJson(o: JsonObject): WorldFacts? = try {
             WorldFacts(
                 regions = o.objects("regions").map { r ->
-                    Region(r.text("id")!!, r.text("name")!!, r.texts("dims"), if (r.has("roster")) r.texts("roster").toSet() else null)
+                    Region(
+                        r.text("id")!!, r.text("name")!!, r.texts("dims"),
+                        if (r.has("roster")) r.texts("roster").toSet() else null,
+                        if (r.has("own")) r.texts("own").toSet() else null,
+                        r.get("champion")?.asBoolean ?: true,
+                    )
                 },
                 dims = o.getAsJsonObject("dims")?.entrySet().orEmpty().associate { (k, v) -> k to v.asJsonArray.mapTo(HashSet()) { it.asString } },
                 places = o.getAsJsonObject("places")?.entrySet().orEmpty().associate { (biome, v) -> biome to place(v.asJsonObject) },
@@ -122,6 +175,21 @@ class WorldFacts(
                 swarms = o.getAsJsonObject("swarms")?.entrySet().orEmpty().associate { (region, v) ->
                     region to v.asJsonObject.entrySet().associate { (name, s) -> name to s.asJsonArray.map { it.asString } }
                 },
+                // the rest came with the spawn modes, an older server just leaves them out
+                mode = o.text("mode"),
+                mix = o.getAsJsonObject("mix")?.entrySet().orEmpty().associate { (region, v) ->
+                    region to v.asJsonObject.entrySet().associate { (biome, b) ->
+                        biome to b.asJsonObject.entrySet().associate { (bucket, x) -> bucket to x.asDouble }
+                    }
+                },
+                legends = o.texts("legends").toSet(),
+                gate = o.getAsJsonObject("gate")?.entrySet().orEmpty().associate { (s, v) -> s to v.asInt },
+                tiers = o.getAsJsonObject("tiers")?.entrySet().orEmpty().associate { (region, v) ->
+                    region to v.asJsonArray.map { it.asJsonArray.let { t -> Tier(t[0].asInt, t[1].asInt, t[2].asInt) } }
+                },
+                starters = o.getAsJsonObject("starters")?.entrySet().orEmpty().associate { (s, v) -> s to v.asString },
+                fits = o.getAsJsonObject("fits")?.entrySet().orEmpty().associate { (biome, v) -> biome to v.asJsonArray.mapTo(HashSet()) { it.asString } },
+                starterMult = o.get("starter_mult")?.asDouble ?: 0.25,
             )
         } catch (_: Exception) {
             null
