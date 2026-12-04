@@ -2,6 +2,15 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.33.9] - 2026-12-03
+
+### Spawns
+- Works with CobbleRegions' new open spawn mode. Pokémon from other regions still show up in a region's places, with a hover saying they're from another region and roughly how much rarer they are there. The region's own Pokémon look like before. Regional mode is the same as it was.
+- In open mode the wild legendaries, mythicals, ultra beasts and paradox Pokémon say you need to beat that region's champion first.
+- With CobbleTerrain, strong Pokémon (final evolutions, pseudo legendaries and the like) don't show up in early places anymore. Where it depends on how far in you are, the hover says about how many badges in.
+- Starters from the pack's own spawns only show in places that suit their type, and say they're rarer there.
+- After a /reload on a server the spawn pages catch up on their own, no rejoining. Same in singleplayer.
+
 ## [2.33.8] - 2026-12-02
 
 ### Spawns
