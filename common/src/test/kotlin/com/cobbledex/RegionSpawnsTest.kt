@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 
 /**
  * The region rules against a real pack: the mods and datapacks of an installed profile, only ever read.
- * Skipped where there is none. `-Dcobbledex.profile` and `-Dcobbledex.terrain` point it elsewhere.
+ * Skipped where there is none. `-Dcobbledex.profile` points it elsewhere.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RegionSpawnsTest {
@@ -33,9 +33,7 @@ class RegionSpawnsTest {
     private val profile = File(
         System.getProperty("cobbledex.profile") ?: "${System.getenv("APPDATA")}/ModrinthApp/profiles/COBBLEVERSE 1.8.1 (1)"
     )
-    private val terrainJar = File(
-        System.getProperty("cobbledex.terrain") ?: "../../cobbleterrain/build/libs/cobbleterrain-0.1.0-alpha.76.jar"
-    )
+    private val mods = File(profile, "mods").listFiles().orEmpty().filter { it.extension == "jar" }
     private val open = ArrayList<FileSystem>()
     private lateinit var packs: List<Path>
     private lateinit var roots: List<SpawnDataLoader.ModRoot>
@@ -48,9 +46,8 @@ class RegionSpawnsTest {
 
     @BeforeTest
     fun setUp() {
-        assumeTrue(profile.isDirectory && terrainJar.isFile, "no profile to read")
-        val jars = File(profile, "mods").listFiles()!!.filter { it.extension == "jar" && !it.name.startsWith("cobbleterrain-") } + terrainJar
-        roots = jars.mapNotNull { jar ->
+        assumeTrue(mods.any { it.name.startsWith("cobbleterrain-") }, "no profile to read")
+        roots = mods.mapNotNull { jar ->
             val root = zip(jar)
             val meta = root.resolve("fabric.mod.json")
             if (!Files.exists(meta)) return@mapNotNull null
@@ -88,12 +85,12 @@ class RegionSpawnsTest {
         val terrain = assertNotNull(JarDataCache.localTerrain())
         val lists = json(roots.first { it.id == "cobbleregions" }.path.resolve("cobbleregions/region_species_lists.json")).getAsJsonObject("regions")
         val outer = setOf("minecraft:plains", "minecraft:forest", "minecraft:river", "terralith:moonlight_grove")
-        val regions = packs.flatMap { walk(it.resolve("data/cobbleverse/cobbleregions/region")) }.map(::json).map { m ->
+        val regions = packs.flatMap { walk(it.resolve("data/cobbleregions/cobbleregions/region")) }.map(::json).map { m ->
             val id = m.get("region_id").asString
-            val list = m.getAsJsonObject("pokemon")?.get("species_list")?.asString
-            val roster = list?.takeIf { filter }?.let { key ->
-                lists.getAsJsonObject(key).getAsJsonArray("species_ids").mapTo(HashSet()) { it.asString.lowercase().replace("-", "") }
-            }
+            val pokemon = m.getAsJsonObject("pokemon")
+            val list = pokemon?.getAsJsonArray("include")
+                ?: pokemon?.get("species_list")?.asString?.let { lists.getAsJsonObject(it).getAsJsonArray("species_ids") }
+            val roster = list?.takeIf { filter }?.mapTo(HashSet()) { it.asString.lowercase().replace("-", "") }
             WorldFacts.Region(id, m.get("display_name").asString, listOf(m.get("dimension")?.asString ?: "cobbleregions:$id"), roster)
         }
         val dims = regions.associate { r ->
@@ -163,11 +160,10 @@ class RegionSpawnsTest {
     fun theBuildsHandOutTheirPokemon() {
         val finds = facts().finds
         fun find(what: String) = finds.first { it.what == what }
-        assertEquals("Dragon's Den" to 15, find("dratini").let { it.place to it.level })
-        assertEquals("Route 16", find("snorlax").place)
-        assertEquals("sinnoh", find("magby").region)
+        assertEquals("sinnoh" to 39, find("magby").let { it.region to it.level })
+        assertEquals(55, find("chimecho").level)
         val routes = ObtainmentDataLoader.fromPlaces(facts(), emptyMap(), JarDataCache.getCachedFossils())
-        assertTrue(routes.getValue("kabuto").any { it.descriptionArgs.first().startsWith("Ruins of Alph") })
+        assertTrue(routes.getValue("kabuto").any { it.descriptionArgs.first().startsWith("Twist Mountain") })
     }
 
     @Test

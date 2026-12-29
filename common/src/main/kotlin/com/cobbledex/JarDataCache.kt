@@ -248,7 +248,9 @@ object JarDataCache {
         val fossils = parseFossilsFromJars(modRoots)
         val typeChart = parseTypeChartOverridesFromJars(modRoots)
         val megaStones = parseMegaStonesFromJars(modRoots)
-        val terrain = allRoots.firstOrNull { it.id == TerrainFiles.NAMESPACE }?.let { readTerrain(it.path) }
+        val terrain = allRoots.firstOrNull { it.id == TerrainFiles.NAMESPACE }?.let { main ->
+            readTerrain(main.path, allRoots.filter { it.id.startsWith(TerrainFiles.NAMESPACE) }.map { it.path })
+        }
 
         cachedSpawns = spawns
         cachedHabitatSpawns = habitat
@@ -357,21 +359,21 @@ object JarDataCache {
     // ==================== Spawn Parsing ====================
 
     /** This client's own copy of CobbleTerrain, for a server that can't say what it does. */
-    private fun readTerrain(root: Path): WorldFacts? = try {
-        val data = root.resolve("data")
-        val base = data.resolve(TerrainFiles.NAMESPACE)
+    private fun readTerrain(root: Path, jars: List<Path>): WorldFacts? = try {
+        val base = root.resolve("data").resolve(TerrainFiles.NAMESPACE)
         val files = Files.walk(base.resolve(TerrainFiles.ROOT)).use { walk ->
             walk.filter { it.toString().endsWith(".json") }.toList()
         }.associate { base.relativize(it).joinToString("/") to Files.readString(it) }
         val terrain = TerrainFiles(files)
-        fun file(id: String, folder: String, ext: String) =
-            data.resolve(id.substringBefore(':')).resolve("$folder/${id.substringAfter(':')}.$ext")
+        // its buildings come in jars of their own
+        fun find(id: String, path: String) = jars.map { it.resolve("data/${id.substringBefore(':')}/$path") }.firstOrNull { Files.exists(it) }
         val finds = terrain.finds(
-            exists = { Files.exists(file(it, "worldgen/structure", "json")) },
-            structure = { id -> file(id, "structure", "nbt").takeIf { Files.exists(it) }?.let(Files::readAllBytes) },
+            // newer versions only make the structure's own file once the game runs
+            exists = { id -> listOf("worldgen/structure/%s.json", "structure/%s.nbt").any { find(id, it.format(id.substringAfter(':'))) != null } },
+            structure = { id -> find(id, "structure/${id.substringAfter(':')}.nbt")?.let(Files::readAllBytes) },
             rewards = { id ->
-                val dir = data.resolve(id.substringBefore(':')).resolve("loot_table/reward/${id.substringAfter(':')}")
-                if (!Files.isDirectory(dir)) emptyList() else Files.list(dir).use { list -> list.toList() }.map(Files::readString)
+                find(id, "loot_table/reward/${id.substringAfter(':')}")?.let { dir -> Files.walk(dir).use { it.toList() } }.orEmpty()
+                    .filter { it.toString().endsWith(".json") }.map(Files::readString)
             },
         )
         WorldFacts(places = terrain.places(), finds = finds, only = terrain.listedOnly, swarms = terrain.swarms())

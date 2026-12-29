@@ -77,7 +77,7 @@ class ClientSyncSavedCopyTest {
 
         ClientSync.onJoin(remoteServer = true, serverAddress = "play.example.com")
         assertEquals(p.hash, (t.sent.single() as SyncRequestPayload).cachedHash)
-        waitFor("saved copy") { ClientSync.overlay != null }
+        waitFor("saved copy") { synchronized(seen) { seen.any { it != null } } }
         assertTrue(ClientSync.fromSavedCopy)
         assertEquals(1, synchronized(seen) { seen.filterNotNull().size })
 
