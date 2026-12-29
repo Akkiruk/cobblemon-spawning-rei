@@ -55,13 +55,14 @@ object WorldView {
                 val worlds = server.submit(Supplier { WorldFactsCollector.worlds(server) }).get() ?: return@Thread
                 worlds.wild
                 if (LocalDataSource.localServer() !== server) return@Thread
-                LocalDataSource.withLocalResourceManager { manager ->
-                    val all = PokemonSpecies.implemented
-                    val species = all.associate { it.resourceIdentifier.path to it.nationalPokedexNumber }
-                    val legends = all.filter { s -> s.labels.any { it in WorldFactsCollector.LEGEND } }.mapTo(HashSet()) { it.resourceIdentifier.path }
-                    hosted = WorldFactsCollector.collect(manager, worlds, PlatformHelper.getConfigDir(), species, legends)
-                    changed = hosted != null
-                }
+                // not on the server thread, it goes through every build and that's seconds
+                val all = PokemonSpecies.implemented
+                val species = all.associate { it.resourceIdentifier.path to it.nationalPokedexNumber }
+                val legends = all.filter { s -> s.labels.any { it in WorldFactsCollector.LEGEND } }.mapTo(HashSet()) { it.resourceIdentifier.path }
+                val facts = WorldFactsCollector.collect(server.resourceManager, worlds, PlatformHelper.getConfigDir(), species, legends)
+                if (LocalDataSource.localServer() !== server) return@Thread
+                hosted = facts
+                changed = facts != null
             } catch (e: Exception) {
                 DebugLog.warn("Could not read the regions' spawn rules: ${e.message}")
             }
