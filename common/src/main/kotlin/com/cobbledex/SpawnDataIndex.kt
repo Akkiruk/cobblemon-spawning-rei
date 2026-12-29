@@ -151,6 +151,14 @@ object SpawnDataIndex {
         if (loadState == LoadState.NOT_LOADED) loadAll()
     }
 
+    /** The first load, on the loader thread, for whoever can't be stuck in it. Null once there's something loaded. */
+    fun loading(): Future<*>? {
+        if (loadState != LoadState.NOT_LOADED) return null
+        loadFuture?.takeIf { !it.isDone }?.let { return it }
+        loadAllAsync()
+        return loadFuture
+    }
+
     /**
      * Rebuild off the current Cobblemon data, on the background loader thread.
      *

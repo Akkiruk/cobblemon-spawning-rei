@@ -3,6 +3,7 @@ package com.cobbledex
 import com.cobbledex.config.CobbleDexConfig
 import com.cobbledex.platform.PlatformHelper
 import net.minecraft.client.Minecraft
+import kotlin.concurrent.thread
 
 object CategorySizer {
 
@@ -21,24 +22,37 @@ object CategorySizer {
     fun getBounds(category: DexCategory): PanelSize =
         cache.get(currentEpoch(), category.id) { computeBounds(category) }
 
+    @Volatile
+    private var building = false
+
     /**
-     * Pre-computes one not-yet-cached category's bounds per call. Driven off the client tick after
-     * data + the sprite atlas are ready, it spreads the one-time `buildAllRecipes()` measurement cost
-     * (otherwise paid as a visible hitch the first time each category is opened in REI/JEI/EMI) over a
-     * handful of ticks during idle time instead. No-op once every enabled category is warm.
+     * Has the categories measured before anybody opens one, one after another. Called every client tick once
+     * the data's there. Building all of a category's pages can take seconds, so that's on a thread of its own.
      */
     fun warmOneCategory() {
-        if (!sizesAreUsed) return
+        if (building || !sizesAreUsed) return
         if (!SpawnDataIndex.hasData()) return
         val config = try { CobbleDexConfig.get() } catch (_: Exception) { return }
-        // Skips a category another thread is already building rather than waiting on it - this runs
-        // on the game thread, and that build (EMI registering alongside REI, say) is about to make
-        // the result available anyway. Whatever is left is picked up on a later tick.
+        // one that's being built already is left for a later tick
         val next = DexCategory.ALL.firstOrNull {
             it.isEnabled(config) && getBoundsIfCached(it.id) == null &&
                 !RecipeBuildCache.isBuilding(it) && !cache.isComputing(currentEpoch(), it.id)
         } ?: return
-        try { getBounds(next) } catch (_: Exception) {}
+        if (RecipeBuildCache.isBuilt(next)) {
+            getBounds(next)
+            return
+        }
+        building = true
+        thread(isDaemon = true, name = "CobbleDex-Pages", priority = Thread.NORM_PRIORITY) {
+            try {
+                RecipeBuildCache.getOrBuild(next)
+            } catch (e: Exception) {
+                DebugLog.warnOnce("pages-${next.id}") { "Couldn't build ${next.id}: ${e.message}" }
+                getBounds(next)
+            } finally {
+                building = false
+            }
+        }
     }
 
     /**

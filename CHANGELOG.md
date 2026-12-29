@@ -10,6 +10,10 @@ All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 - Quitting halfway through no longer throws away the ones it already had.
 - Switching between singleplayer and a server keeps the icons for both.
 
+### Lag
+- There was also a freeze a few seconds after joining, from getting all the recipe pages ready. Gone.
+- With REI the game could hang for up to 5 seconds while joining, waiting on a reload REI had already given up on.
+
 ## [2.32.18] - 2026-11-23
 
 ### Icons
