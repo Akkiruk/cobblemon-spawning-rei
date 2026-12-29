@@ -68,13 +68,14 @@ class SpriteBakeTest {
     }
 
     @Test
-    fun fingerprintFollowsModsAndPacksButNotCobbleDex() {
-        val mods = mapOf("cobblemon" to "1.8.2", CobbleDexMod.MOD_ID to "2.32.12")
-        val base = PokemonSpriteAtlas.fingerprintOf(mods, listOf("vanilla"))
+    fun fingerprintFollowsModelFilesAndCobblemon() {
+        val pack = mapOf("cobblemon:bedrock/pokemon/models/pikachu.geo.json" to 100)
+        val base = PokemonSpriteAtlas.fingerprintOf("1.8.4", listOf(pack))
 
-        assertEquals(base, PokemonSpriteAtlas.fingerprintOf(mods + (CobbleDexMod.MOD_ID to "9.9.9"), listOf("vanilla")))
-        assertNotEquals(base, PokemonSpriteAtlas.fingerprintOf(mods + ("cobblemon" to "1.7.3"), listOf("vanilla")))
-        assertNotEquals(base, PokemonSpriteAtlas.fingerprintOf(mods, listOf("vanilla", "file/remodels.zip")))
+        assertEquals(base, PokemonSpriteAtlas.fingerprintOf("1.8.4", listOf(emptyMap(), pack)), "a pack without models")
+        assertNotEquals(base, PokemonSpriteAtlas.fingerprintOf("1.7.3", listOf(pack)))
+        assertNotEquals(base, PokemonSpriteAtlas.fingerprintOf("1.8.4", listOf(pack.mapValues { 101 })))
+        assertNotEquals(base, PokemonSpriteAtlas.fingerprintOf("1.8.4", listOf(pack, pack)))
     }
 
     @Test

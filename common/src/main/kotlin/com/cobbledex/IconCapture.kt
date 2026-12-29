@@ -6,6 +6,7 @@ import com.cobblemon.mod.common.client.render.models.blockbench.repository.Varyi
 import com.cobblemon.mod.common.pokemon.RenderablePokemon
 import com.cobblemon.mod.common.pokemon.Species
 import com.mojang.blaze3d.pipeline.TextureTarget
+import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.PoseStack
@@ -15,8 +16,13 @@ import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.item.ItemStack
 import org.joml.Matrix4f
 import org.joml.Quaternionf
+import org.lwjgl.opengl.GL11C
+import org.lwjgl.opengl.GL15C
+import org.lwjgl.opengl.GL21C
+import org.lwjgl.opengl.GL32C
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import java.awt.image.DataBufferInt
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
@@ -25,10 +31,9 @@ object IconCapture {
     const val ICON_SIZE = 32
     private const val RENDER_SIZE = 512
 
-    /** Scale of the first attempt. Most of the roster fits the canvas at this size. */
     private const val BASE_SCALE = 210f
 
-    /** How much a retry shrinks by when a model ran off the canvas, and how many tries it gets. */
+    // a model that runs off the canvas is drawn again, this much smaller each time
     private const val SHRINK_FACTOR = 0.65f
     private const val MAX_RENDER_PASSES = 7
 
@@ -36,25 +41,16 @@ object IconCapture {
     private const val ALPHA_THRESHOLD = 10
 
     /**
-     * Half of the depth the off-screen projection covers.
-     *
-     * This has to be huge. `drawProfilePokemon` multiplies model depth by `1 / profileScale` on top
-     * of our own scale, so depth grows exactly where the model has been shrunk to fit the summary
-     * screen, and a poser's `profileTranslation` z (often -20, -100 for G-Max Centiskorch) is
-     * multiplied by our scale as well. Cobblemon's own default scale of 20 keeps all that small,
-     * ours doesn't: at the old +-10000 Ultra Necrozma lost 47% of its pixels and Dialga its neck,
-     * with no error anywhere, because GL just drops whatever falls outside the range.
+     * Half the depth the projection covers. Has to be huge: model depth grows with our scale and with
+     * how far the profile view shrinks the model. At 10000 Dialga lost its neck and Ultra Necrozma
+     * half its body, and GL says nothing when it clips.
      */
     private const val DEPTH_RANGE = 1_000_000f
 
     private var fbo: TextureTarget? = null
     private val owners = mutableSetOf<String>()
 
-    /**
-     * Set when the model-drawing call can't be bound at all, rather than a single sprite failing -
-     * read by the atlas build so a total wipeout is reported as the one problem it is instead of N
-     * identical per-sprite failures.
-     */
+    /** Set when Cobblemon's draw call can't be bound at all, so a bake can report that once. */
     @Volatile
     var bindingFailure: String? = null
         private set
@@ -74,19 +70,9 @@ object IconCapture {
         }
     }
 
-    // ── Cobblemon's profile renderer, bound at runtime ───────────────
-    //
-    // drawProfilePokemon's signature moves between Cobblemon versions, and a direct call compiles
-    // against exactly one of them: built against 1.8.0 it throws NoSuchMethodError on every single
-    // sprite under 1.7.3, which is a silent 100% bake failure (0/1409 captured) that then writes an
-    // empty atlas over the good one. Sprites themselves don't care which version rendered them, so
-    // this binds the method at runtime instead of at compile time.
-    //
-    // It calls Kotlin's `$default` bridge rather than the real function: that bridge takes a
-    // trailing bitmask saying which parameters to fill in with their own declared defaults, so only
-    // the arguments this actually cares about need supplying and every other parameter - however
-    // many a given version has, whatever their types - is defaulted by Cobblemon itself. That's what
-    // makes one call work across both signatures without hardcoding either.
+    // drawProfilePokemon's signature moves between Cobblemon versions, so it's looked up at runtime.
+    // Built against 1.8.0, a direct call failed every sprite on 1.7.3. This goes through Kotlin's
+    // $default bridge, where a bitmask says which parameters should use their own defaults.
     private const val GUI_UTILS = "com.cobblemon.mod.common.client.gui.PokemonGuiUtilsKt"
 
     /** Argument slots this supplies; everything else is left to Cobblemon's defaults. */
@@ -176,9 +162,9 @@ object IconCapture {
         if (owners.isNotEmpty()) return
         fbo?.destroyBuffers()
         fbo = null
+        spareFrames.forEach { it.delete() }
+        spareFrames.clear()
     }
-
-    // ── Item icons: read texture PNG from resource packs ─────────────
 
     fun captureItemToPng(stack: ItemStack): ByteArray? {
         if (stack.isEmpty) return null
@@ -244,8 +230,6 @@ object IconCapture {
         }
     }
 
-    // ── Species icons: render 3D model via Cobblemon's API into FBO ──
-
     fun captureSpeciesToPng(speciesId: String, aspects: Set<String> = emptySet(), outputSize: Int = ICON_SIZE): ByteArray? {
         val image = captureSpecies(speciesId, aspects, outputSize) ?: return null
         val out = ByteArrayOutputStream()
@@ -263,12 +247,16 @@ object IconCapture {
         fun touchesEdge(size: Int): Boolean = minX <= 0 || minY <= 0 || maxX >= size - 1 || maxY >= size - 1
     }
 
+    // getRGB makes a new array for every pixel, which was enough garbage to stall the game
+    private fun BufferedImage.argb(): IntArray = (raster.dataBuffer as DataBufferInt).data
+
     /** Null for a frame with nothing visible in it. */
     internal fun contentBounds(frame: BufferedImage): ContentBounds? {
         var minX = frame.width; var minY = frame.height; var maxX = -1; var maxY = -1
+        val pixels = frame.argb()
         for (y in 0 until frame.height) {
             for (x in 0 until frame.width) {
-                if ((frame.getRGB(x, y) ushr 24) <= ALPHA_THRESHOLD) continue
+                if ((pixels[y * frame.width + x] ushr 24) <= ALPHA_THRESHOLD) continue
                 if (x < minX) minX = x
                 if (x > maxX) maxX = x
                 if (y < minY) minY = y
@@ -310,14 +298,13 @@ object IconCapture {
         return scaled
     }
 
-    /** Draws one frame and reads it back, leaving the game's own render state as it found it. */
-    private fun renderFrame(target: TextureTarget, renderable: RenderablePokemon, scale: Float): BufferedImage? {
+    /** Draws the model into [target] and leaves the game's own render state as it was. */
+    private fun drawModel(target: TextureTarget, model: RenderablePokemon, scale: Float, afterDraw: () -> Unit): Boolean {
         val mc = Minecraft.getInstance()
         RenderSystem.backupProjectionMatrix()
         try {
             target.clear(false)
             target.bindWrite(true)
-            RenderSystem.viewport(0, 0, RENDER_SIZE, RENDER_SIZE)
             val proj = Matrix4f().setOrtho(
                 0f, RENDER_SIZE.toFloat(),
                 RENDER_SIZE.toFloat(), 0f,
@@ -326,48 +313,88 @@ object IconCapture {
             RenderSystem.setProjectionMatrix(proj, VertexSorting.ORTHOGRAPHIC_Z)
 
             val poseStack = PoseStack()
-            poseStack.pushPose()
             poseStack.translate(RENDER_SIZE / 2.0, RENDER_SIZE * 0.1, 0.0)
-
             val rotation = Quaternionf().rotationXYZ(
                 Math.toRadians(13.0).toFloat(),
                 Math.toRadians(35.0).toFloat(),
                 0f
             )
-
-            if (!drawProfile(renderable, poseStack, rotation, FloatingState(), partialTicks = 0f, scale = scale)) return null
-            poseStack.popPose()
+            if (!drawProfile(model, poseStack, rotation, FloatingState(), partialTicks = 0f, scale = scale)) return false
             mc.renderBuffers().bufferSource().endBatch()
-            target.unbindWrite()
-
-            val nativeImage = NativeImage(RENDER_SIZE, RENDER_SIZE, false)
-            try {
-                RenderSystem.bindTexture(target.getColorTextureId())
-                // false = don't flip; ortho projection already maps Y for screen coords
-                nativeImage.downloadTexture(0, false)
-                val frame = BufferedImage(RENDER_SIZE, RENDER_SIZE, BufferedImage.TYPE_INT_ARGB)
-                for (y in 0 until RENDER_SIZE) {
-                    val flippedY = RENDER_SIZE - 1 - y
-                    for (x in 0 until RENDER_SIZE) {
-                        val pixel = nativeImage.getPixelRGBA(x, y)
-                        val a = (pixel shr 24) and 0xFF
-                        val r = unpremultiply(pixel and 0xFF, a)
-                        val g = unpremultiply((pixel shr 8) and 0xFF, a)
-                        val b = unpremultiply((pixel shr 16) and 0xFF, a)
-                        frame.setRGB(x, flippedY, (a shl 24) or (r shl 16) or (g shl 8) or b)
-                    }
-                }
-                return frame
-            } finally {
-                nativeImage.close()
-            }
+            afterDraw()
+            return true
         } finally {
-            // A draw that threw partway leaves its vertices queued and this target bound, and the
-            // next thing rendered would land in the wrong place.
+            // a draw that threw leaves vertices queued and this target bound, and the next thing
+            // drawn would land in the wrong place
             mc.renderBuffers().bufferSource().endBatch()
             target.unbindWrite()
             mc.mainRenderTarget.bindWrite(true)
             RenderSystem.restoreProjectionMatrix()
+        }
+    }
+
+    private val scratchFrame = ThreadLocal.withInitial { BufferedImage(RENDER_SIZE, RENDER_SIZE, BufferedImage.TYPE_INT_ARGB) }
+
+    /** GL's pixels (bottom row first, ABGR) as a normal image, good until this thread's next one. */
+    private fun toFrame(pixels: IntArray): BufferedImage {
+        val frame = scratchFrame.get()
+        val argb = frame.argb()
+        for (y in 0 until RENDER_SIZE) {
+            val from = y * RENDER_SIZE
+            val to = (RENDER_SIZE - 1 - y) * RENDER_SIZE
+            for (x in 0 until RENDER_SIZE) {
+                val pixel = pixels[from + x]
+                val a = pixel ushr 24
+                val r = unpremultiply(pixel and 0xFF, a)
+                val g = unpremultiply((pixel shr 8) and 0xFF, a)
+                val b = unpremultiply((pixel shr 16) and 0xFF, a)
+                argb[to + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return frame
+    }
+
+    private val spareFrames = ArrayDeque<PendingFrame>()
+
+    /** Gives back a frame from [startCapture] once nothing reads its pixels anymore. */
+    fun recycle(frame: PendingFrame) {
+        spareFrames += frame
+    }
+
+    /** A drawn model on its way back from the GPU. A megabyte twice over, so they get reused. */
+    class PendingFrame internal constructor() {
+        private val buffer = GlStateManager._glGenBuffers()
+        private val pixels = IntArray(RENDER_SIZE * RENDER_SIZE)
+        private var fence = 0L
+
+        init {
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, buffer)
+            GlStateManager._glBufferData(GL21C.GL_PIXEL_PACK_BUFFER, pixels.size * 4L, GL15C.GL_STREAM_READ)
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, 0)
+        }
+
+        /** Asks for a copy of what's drawn in the bound target. */
+        internal fun request() {
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, buffer)
+            GlStateManager._readPixels(0, 0, RENDER_SIZE, RENDER_SIZE, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, 0L)
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, 0)
+            fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        }
+
+        /** The pixels, or null while the GPU isn't done with them. */
+        fun poll(): IntArray? {
+            if (GL32C.glClientWaitSync(fence, GL32C.GL_SYNC_FLUSH_COMMANDS_BIT, 0L) == GL32C.GL_TIMEOUT_EXPIRED) return null
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, buffer)
+            GL15C.glGetBufferSubData(GL21C.GL_PIXEL_PACK_BUFFER, 0L, pixels)
+            GlStateManager._glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, 0)
+            GL32C.glDeleteSync(fence)
+            fence = 0L
+            return pixels
+        }
+
+        fun delete() {
+            if (fence != 0L) GL32C.glDeleteSync(fence)
+            GlStateManager._glDeleteBuffers(buffer)
         }
     }
 
@@ -388,58 +415,83 @@ object IconCapture {
         }
     }
 
-    fun captureSpecies(speciesId: String, aspects: Set<String> = emptySet(), outputSize: Int = ICON_SIZE): BufferedImage? {
-        val id = speciesId.lowercase().replace(Regex("[^a-z0-9]"), "")
-        val species = PokemonSpecies.getByName(id) ?: return null
-        val renderable = RenderablePokemon(species, aspects)
+    private fun findModel(speciesId: String, aspects: Set<String>): RenderablePokemon? {
+        val species = PokemonSpecies.getByName(speciesId.lowercase().replace(Regex("[^a-z0-9]"), "")) ?: return null
+        if (!hasOwnModel(species, aspects)) {
+            DebugLog.info("No model for $speciesId $aspects, leaving it out of the atlas")
+            return null
+        }
+        return RenderablePokemon(species, aspects)
+    }
+
+    /**
+     * Draws a species without waiting for the GPU to finish, which is what made each sprite a stutter.
+     * [attempt] counts up when the last try ran off the canvas. Null when it can't be drawn.
+     */
+    fun startCapture(speciesId: String, aspects: Set<String>, attempt: Int): PendingFrame? {
         val target = fbo ?: return null
-
         return try {
-            if (!hasOwnModel(species, aspects)) {
-                DebugLog.info("No model for $speciesId $aspects, leaving it out of the atlas")
-                return null
+            val model = findModel(speciesId, aspects) ?: return null
+            var frame: PendingFrame? = null
+            drawModel(target, model, renderScales().elementAt(attempt)) {
+                frame = (spareFrames.removeLastOrNull() ?: PendingFrame()).also { it.request() }
             }
-
-            var frame: BufferedImage? = null
-            var bounds: ContentBounds? = null
-            for (scale in renderScales()) {
-                frame = renderFrame(target, renderable, scale) ?: return null
-                bounds = contentBounds(frame) ?: break
-                if (!bounds.touchesEdge(RENDER_SIZE)) break
-            }
-
-            if (frame == null || bounds == null) {
-                DebugLog.warn("Species icon blank: $speciesId")
-                return null
-            }
-
-            // Square crop centered on content
-            val side = maxOf(bounds.maxX - bounds.minX + 1, bounds.maxY - bounds.minY + 1) + 4
-            val cx = (bounds.minX + bounds.maxX) / 2
-            val cy = (bounds.minY + bounds.maxY) / 2
-            val cropSide = side.coerceAtMost(RENDER_SIZE)
-            val cx0 = (cx - cropSide / 2).coerceIn(0, RENDER_SIZE - cropSide)
-            val cy0 = (cy - cropSide / 2).coerceIn(0, RENDER_SIZE - cropSide)
-            resample(frame.getSubimage(cx0, cy0, cropSide, cropSide), outputSize)
+            frame
         } catch (e: Throwable) {
-            // Throwable, not Exception: drawProfilePokemon's signature has changed between
-            // Cobblemon versions before (a NoSuchMethodError/LinkageError is an Error, not an
-            // Exception - catch (e: Exception) silently lets it right past this guard and crashes
-            // the game instead of just skipping this one sprite). Test profiles in this session
-            // have run Cobblemon versions older than what CobbleDex builds against, so this is a
-            // real, reachable case, not just a defensive nicety.
-            // Reflection wraps anything the render itself threw; the wrapper tells us nothing.
-            val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
-            // A LinkageError is never about this one species - it means the Cobblemon we were built
-            // against doesn't match the one running, so every remaining sprite will fail the same
-            // way. Recorded so the build reports that once, rather than N identical failures.
-            if (cause is LinkageError && bindingFailure == null) {
-                bindingFailure = "${cause.javaClass.simpleName}: ${cause.message}"
-            }
-            DebugLog.warnOnce("icon-capture-${cause.javaClass.simpleName}") {
-                "Species icon failed for $speciesId: ${cause.javaClass.simpleName}: ${cause.message}"
+            captureFailed(speciesId, e)
+            null
+        }
+    }
+
+    /** What came out of a finished frame. No [image] means blank, unless it should be [retry]-ed smaller. */
+    class Captured(val image: BufferedImage?, val retry: Boolean = false)
+
+    /** The slow half of a capture, fine on any thread. */
+    fun finishCapture(pixels: IntArray, attempt: Int, outputSize: Int): Captured {
+        val frame = toFrame(pixels)
+        val bounds = contentBounds(frame) ?: return Captured(null)
+        if (bounds.touchesEdge(RENDER_SIZE) && attempt < MAX_RENDER_PASSES - 1) return Captured(null, retry = true)
+        return Captured(crop(frame, bounds, outputSize))
+    }
+
+    private fun crop(frame: BufferedImage, bounds: ContentBounds, outputSize: Int): BufferedImage {
+        val content = maxOf(bounds.maxX - bounds.minX + 1, bounds.maxY - bounds.minY + 1)
+        val side = (content + 4).coerceAtMost(RENDER_SIZE)
+        val left = ((bounds.minX + bounds.maxX) / 2 - side / 2).coerceIn(0, RENDER_SIZE - side)
+        val top = ((bounds.minY + bounds.maxY) / 2 - side / 2).coerceIn(0, RENDER_SIZE - side)
+        return resample(frame.getSubimage(left, top, side, side), outputSize)
+    }
+
+    private fun captureSpecies(speciesId: String, aspects: Set<String>, outputSize: Int): BufferedImage? {
+        val target = fbo ?: return null
+        return try {
+            val model = findModel(speciesId, aspects) ?: return null
+            for ((attempt, scale) in renderScales().withIndex()) {
+                val drawn = drawModel(target, model, scale) {}
+                if (!drawn) return null
+                val pixels = NativeImage(RENDER_SIZE, RENDER_SIZE, false).use {
+                    RenderSystem.bindTexture(target.colorTextureId)
+                    it.downloadTexture(0, false)
+                    it.pixelsRGBA
+                }
+                val captured = finishCapture(pixels, attempt, outputSize)
+                if (!captured.retry) return captured.image
             }
             null
+        } catch (e: Throwable) {
+            captureFailed(speciesId, e)
+            null
+        }
+    }
+
+    private fun captureFailed(speciesId: String, thrown: Throwable) {
+        val cause = (thrown as? java.lang.reflect.InvocationTargetException)?.targetException ?: thrown
+        // a LinkageError means the installed Cobblemon doesn't fit this build, so every sprite will fail
+        if (cause is LinkageError && bindingFailure == null) {
+            bindingFailure = "${cause.javaClass.simpleName}: ${cause.message}"
+        }
+        DebugLog.warnOnce("icon-capture-${cause.javaClass.simpleName}") {
+            "Species icon failed for $speciesId: ${cause.javaClass.simpleName}: ${cause.message}"
         }
     }
 }

@@ -2,6 +2,14 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
+## [2.32.19] - 2026-12-29
+
+### Icons
+- Joining a world or server lagged for a good while, because CobbleDex was drawing an icon of every Pokémon right then. It takes its time in the background now, so it takes longer to finish but you shouldn't feel it. Until then you see the icons that come with the mod.
+- On servers with a resource pack it did that all over again on every single join. The icons get saved and reused now.
+- Quitting halfway through no longer throws away the ones it already had.
+- Switching between singleplayer and a server keeps the icons for both.
+
 ## [2.32.18] - 2026-11-23
 
 ### Icons

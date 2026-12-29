@@ -8,54 +8,30 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.packs.PackResources
+import net.minecraft.server.packs.PackType
+import java.awt.image.BufferedImage
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
 
 object PokemonSpriteAtlas {
-    // Bump whenever a change would make an already-cached atlas render
-    // something wrong (not just add new content) - a mismatched version
-    // number is what makes ensureAtlas() below treat an existing player's
-    // on-disk cache as stale and silently rebuild it once, instead of them
-    // being stuck with an old incorrect render (e.g. Fungalith's Substitute-
-    // doll bug) until they think to run /cobbledex sprites build themselves.
-    //
-    // BUMPING THIS ALSO INVALIDATES THE SHIPPED ATLAS (the one committed at
-    // common/src/main/resources/assets/cobbledex-rei-emi-jei/sprites/) - it's checked against this
-    // same constant in tryLoadBundledAtlas/loadAtlasFromStreams. Forgetting to re-bake it is exactly
-    // what happened 2026-07-07 to 2026-09-16: this got bumped for the Fungalith fix, the shipped
-    // atlas didn't, and every release since silently shipped a 3.7MB atlas the mod refused to ever
-    // load - no crash, no log line, two months unnoticed. ShippedAtlasTest now fails the build if
-    // this happens again, but the manual half is still real. Whenever this or SPRITE_SIZE changes:
-    //   1. Launch a profile with a broad, canonical-only roster (megas/gmax/regional forms, not a
-    //      fakemon pack - see the shipped manifest's own species list for the current baseline).
-    //   2. Run /cobbledex sprites build. Confirm the bake reflects whatever prompted the bump
-    //      (e.g. actually check a Fungalith render) before trusting it.
-    //   3. Copy that profile's cobbledex-sprites/pokemon_atlas.png + .json over the ones in
-    //      common/src/main/resources/assets/cobbledex-rei-emi-jei/sprites/.
-    //   4. Run :common:test - ShippedAtlasTest passing is the actual verification this is done.
-    //   5. Commit the constant bump and the two regenerated files together. Never merge one
-    //      without the other.
-    //
-    // internal, not private: ShippedAtlasTest reads this directly so the check and the value it's
-    // checking against can never drift apart the way the shipped file and this constant already
-    // did once.
+    // Bump when sprites already in someone's cache would be wrong, not just incomplete. That throws out
+    // the shipped atlas too: run /cobbledex sprites build on a profile with the full roster and no
+    // fakemon, copy its atlas and manifest over the ones in resources, and commit them with the bump.
     internal const val ATLAS_VERSION = 4
-    // internal for the same reason as ATLAS_VERSION above - the real loader checks both together
-    // (see tryLoadBundledAtlas/loadAtlasFromStreams), so the test checking the shipped file has to
-    // check both too, against these exact values rather than a copy of them.
     internal const val SPRITE_SIZE = 64
     private const val ATLAS_COLUMNS = 32
     private const val CACHE_DIR = "cobbledex-sprites"
-    /** Only ever held a loose PNG of every sprite that nothing read. Removed by the next full bake. */
-    private const val LEGACY_SPRITES_DIR = "sprites"
     private const val CAPTURE_OWNER = "sprite-atlas"
     private const val ATLAS_FILE = "pokemon_atlas.png"
     private const val MANIFEST_FILE = "pokemon_atlas.json"
+    private const val SAVE_EVERY = 250
     private val bundledAtlasPath = ResourceLocation.fromNamespaceAndPath(CobbleDexMod.MOD_ID, "sprites/$ATLAS_FILE")
     private val bundledManifestPath = ResourceLocation.fromNamespaceAndPath(CobbleDexMod.MOD_ID, "sprites/$MANIFEST_FILE")
 
@@ -105,15 +81,7 @@ object PokemonSpriteAtlas {
         val failed: List<String>? = null,
     )
 
-    /**
-     * Parses the shipped manifest straight off the classpath - no [Minecraft]/`ResourceManager`
-     * involved, so this works from a plain JUnit test, not just in-game.
-     *
-     * This is deliberately the same [gson] and [Manifest] the real bundled-atlas load path uses
-     * ([tryLoadBundledAtlas]), not a second parser of its own - the point is to check the actual
-     * shipped file the game will actually try to load, not a hand-rolled approximation of it that
-     * could itself drift from what `loadAtlasFromStreams` expects.
-     */
+    /** The shipped manifest without a running game, for ShippedAtlasTest. */
     internal fun readShippedManifestFromClasspath(): Manifest {
         val stream = PokemonSpriteAtlas::class.java.classLoader.getResourceAsStream(SHIPPED_MANIFEST_RESOURCE)
             ?: error("Shipped atlas manifest not found on the classpath: $SHIPPED_MANIFEST_RESOURCE")
@@ -127,42 +95,88 @@ object PokemonSpriteAtlas {
         val entriesById: Map<String, SpriteEntry>,
     )
 
-    data class BuildResult(
-        val atlasPath: Path,
-        val manifestPath: Path,
-        val requested: Int,
-        val captured: Int,
-        val failed: Int,
-    )
+    private class DecodedAtlas(val name: String, val manifest: Manifest, val image: NativeImage)
 
+    /**
+     * One cached atlas on disk. There are two, so going back and forth between singleplayer and a
+     * server whose pack changes models doesn't bake everything again each time.
+     */
+    private class CacheSlot(suffix: String) {
+        val atlasPath: Path = PlatformHelper.getGameDir().resolve(CACHE_DIR).resolve("pokemon_atlas$suffix.png")
+        val manifestPath: Path = atlasPath.resolveSibling("pokemon_atlas$suffix.json")
+
+        fun lastSaved(): Long = if (Files.exists(manifestPath)) Files.getLastModifiedTime(manifestPath).toMillis() else 0L
+
+        /** Null unless this version of the mod can use it. */
+        fun readManifest(): Manifest? {
+            if (!Files.exists(manifestPath) || !Files.exists(atlasPath)) return null
+            return try {
+                gson.fromJson(Files.readString(manifestPath), Manifest::class.java)
+                    ?.takeIf { it.version == ATLAS_VERSION && it.spriteSize == SPRITE_SIZE }
+            } catch (e: Exception) {
+                DebugLog.warn("Pokemon sprite manifest unreadable: ${e.message}")
+                null
+            }
+        }
+    }
+
+    private val slots by lazy { listOf(CacheSlot(""), CacheSlot("_2")) }
+
+    /** The local bake first, since that's what this install really draws, then the shipped atlas. */
     @Volatile private var loadedAtlases: List<LoadedAtlas>? = null
-    @Volatile private var loadAttempted = false
+    @Volatile private var loadedSlot: CacheSlot? = null
+    private val loadStarted = AtomicBoolean(false)
     @Volatile private var buildInProgress = false
-    private val ensureAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val ensureAttempted = AtomicBoolean(false)
 
-    // Called once per session (see CobbleDexMod.tickClient) right after spawn/species data finishes
-    // loading, so players never have to know /cobbledex sprites build exists. Bakes everything when
-    // the cache is missing, stale or was made for a different set of mods and packs, and just the
-    // gaps when the world brought species the cache hasn't seen, like a server's own forms.
-    //
-    // Reads the manifest only. This used to load the whole atlas to find out if one existed, which
-    // decoded a 2048x2816 PNG on the game thread on every world join and leave.
+    /**
+     * Runs once per world join, when the species data is in. Bakes everything when no cache was made
+     * from the models in use, and only the gaps when the world has species the cache is missing.
+     */
     fun ensureAtlas() {
-        // A pack still applying (a server's, say) would change what gets baked partway through.
-        if (Minecraft.getInstance().overlay != null) return
+        // a pack that's still loading would change the models halfway through
+        if (Minecraft.getInstance().overlay != null || buildInProgress) return
         if (!ensureAttempted.compareAndSet(false, true)) return
+        prepareBake(rebuild = false) { DebugLog.info(it) }
+    }
 
-        val wanted = collectSpriteKeys().mapTo(mutableSetOf()) { it.key.id }
-        val fingerprint = installFingerprint()
-        val cached = readCacheManifest()
-        val toBake = spritesToBake(cached, fingerprint, wanted)
-        if (toBake.isEmpty()) return
-        val partial = cacheStillApplies(cached, fingerprint)
-        DebugLog.info(
-            if (partial) "Baking ${toBake.size} Pokemon sprites the cached atlas doesn't have yet"
-            else "No up-to-date cached Pokemon sprite atlas found - building automatically in the background"
-        )
-        startBuild({ msg -> DebugLog.info(msg) }, if (partial) toBake else null)
+    /** Finds the right cache slot off the render thread, then starts a bake if there's anything to do. */
+    private fun prepareBake(rebuild: Boolean, sender: DiagnosticService.MessageSender) {
+        val mc = Minecraft.getInstance()
+        buildInProgress = true
+        SpriteBake.worker.execute {
+            try {
+                val keys = collectSpriteKeys()
+                val fingerprint = installFingerprint()
+                val slot = slots.firstOrNull { it.readManifest()?.fingerprint == fingerprint } ?: slots.minBy { it.lastSaved() }
+                val cached = slot.readManifest()
+                val wanted = keys.mapTo(mutableSetOf()) { it.key.id }
+                val toBake = if (rebuild) wanted else spritesToBake(cached, fingerprint, wanted)
+                val keep = !rebuild && cacheStillApplies(cached, fingerprint)
+
+                if (loadedAtlases == null || (keep && slot != loadedSlot)) loadFromDisk(if (keep) slot else newestSlot())
+
+                val session = BakeSession(slot, fingerprint, rebuild, sender)
+                if (keep && toBake.isNotEmpty()) {
+                    readCachedSprites(slot).associateByTo(session.sprites) { it.id }
+                    session.failed += cached?.failed.orEmpty()
+                }
+                mc.execute {
+                    if (toBake.isEmpty()) {
+                        buildInProgress = false
+                    } else if (mc.level == null || mc.overlay != null) {
+                        buildInProgress = false
+                        ensureAttempted.set(false)
+                    } else {
+                        sender.send("Drawing ${toBake.size} Pokemon sprites" + if (keep) " the cache doesn't have yet" else "")
+                        startBake(session, keys.filter { it.key.id in toBake })
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.warn("Couldn't check the sprite cache: $e")
+                buildInProgress = false
+            }
+        }
     }
 
     private fun cacheStillApplies(cached: Manifest?, fingerprint: String): Boolean =
@@ -174,26 +188,52 @@ object PokemonSpriteAtlas {
         return wanted - cached!!.entries.mapTo(mutableSetOf()) { it.id } - cached.failed.orEmpty().toSet()
     }
 
-    /**
-     * Identifies everything that can change how a Pokemon looks: mods and their versions, and the
-     * resource packs in play. CobbleDex itself is left out so updating it doesn't cost a rebake;
-     * [ATLAS_VERSION] covers the updates that need one.
-     */
-    private fun installFingerprint(): String = fingerprintOf(
-        PlatformHelper.getLoadedMods(),
-        Minecraft.getInstance().resourcePackRepository.selectedIds.toList(),
+    private val MODEL_FOLDERS = listOf(
+        "bedrock/pokemon", "bedrock/species", "bedrock/posers", "bedrock/models", "bedrock/animations", "textures/pokemon"
     )
 
-    internal fun fingerprintOf(mods: Map<String, String>, resourcePacks: List<String>): String {
-        val text = (mods - CobbleDexMod.MOD_ID).toSortedMap().entries.joinToString(",") { "${it.key}=${it.value}" } +
-            "|" + resourcePacks.joinToString(",")
-        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    /**
+     * Identifies what Pokemon look like right now, from the Cobblemon version and the model files in
+     * every pack. Pack names are no good for this: Minecraft puts a counter in a server pack's name, so
+     * it's different on every join.
+     */
+    private fun installFingerprint(): String {
+        val packs = Minecraft.getInstance().resourceManager.listPacks().toList()
+        return fingerprintOf(PlatformHelper.getLoadedMods()["cobblemon"].orEmpty(), packs.map(::modelFiles))
     }
 
-    /** Allows ensureAtlas() to check again after reconnecting (e.g. to a different server/pack setup). */
-    fun resetEnsureAttempt() {
+    private fun modelFiles(pack: PackResources): Map<String, Int> {
+        val files = sortedMapOf<String, Int>()
+        for (namespace in pack.getNamespaces(PackType.CLIENT_RESOURCES)) {
+            for (folder in MODEL_FOLDERS) {
+                pack.listResources(PackType.CLIENT_RESOURCES, namespace, folder) { id, file ->
+                    // the size is close enough to a hash, and it doesn't mean reading 100 MB of models
+                    files[id.toString()] = file.get().use { it.available() }
+                }
+            }
+        }
+        return files
+    }
+
+    /** [packs] is each pack's model files with their sizes. Packs without any don't count. */
+    internal fun fingerprintOf(cobblemonVersion: String, packs: List<Map<String, Int>>): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        sha.update(cobblemonVersion.toByteArray())
+        for (files in packs) {
+            if (files.isEmpty()) continue
+            sha.update("|".toByteArray())
+            for ((file, size) in files) sha.update("$file=$size,".toByteArray())
+        }
+        return sha.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** The next world can be a server with other packs, so the cache gets checked again. */
+    fun onJoinedWorld() = ensureAttempted.set(false)
+
+    /** Keeps what's been baked so far. The next join carries on from there. */
+    fun onLeftWorld() {
         ensureAttempted.set(false)
+        Minecraft.getInstance().execute(::pauseBake)
     }
 
     /**
@@ -239,7 +279,13 @@ object PokemonSpriteAtlas {
         size: Int,
     ): Boolean {
         val resolved = resolve(species, aspects)
-        for (atlas in getLoadedAtlases()) {
+        val atlases = loadedAtlases
+        if (atlases == null) {
+            // an empty slot for a moment beats a stutter while two big images decode
+            if (loadStarted.compareAndSet(false, true)) SpriteBake.worker.execute { loadFromDisk(newestSlot()) }
+            return true
+        }
+        for (atlas in atlases) {
             val entry = atlas.entriesById[resolved.key.id] ?: continue
             // blit doesn't set blending, it uses whatever was left on. A tooltip turns it off, so
             // without this the soft sprite edges went opaque as soon as you hovered the panel.
@@ -265,281 +311,184 @@ object PokemonSpriteAtlas {
     }
 
     fun reload(): Boolean {
-        loadAttempted = false
-        loadedAtlases = null
-        return getLoadedAtlases().isNotEmpty()
+        val slot = newestSlot()
+        useAtlases(slot, decodeSlot(slot), decodeBundled())
+        return loadedAtlases.orEmpty().isNotEmpty()
     }
 
-    fun buildAtlas(sender: DiagnosticService.MessageSender): Int = startBuild(sender, onlyIds = null)
-
-    /** Bakes everything, or with [onlyIds] just those sprites, kept alongside the rest of the cache. */
-    private fun startBuild(sender: DiagnosticService.MessageSender, onlyIds: Set<String>?): Int {
-        if (buildInProgress) {
-            sender.send("§eCobbleDex sprite atlas build is already running.")
-            return 0
-        }
-        if (!SpawnDataIndex.hasData()) {
-            sender.send(tr("cobbledex-rei-emi-jei.cmd.no_data_short"))
-            return 0
-        }
-
-        buildInProgress = true
-        sender.send("§7Building CobbleDex Pokemon sprite atlas...")
-        Minecraft.getInstance().execute {
-            try {
-                startAtlasCapture(sender, onlyIds)
-            } catch (t: Throwable) {
-                sender.send("§cSprite atlas build failed: ${t.message ?: t.javaClass.simpleName}")
-                DebugLog.warn("Sprite atlas build failed: ${t.message}")
-                t.printStackTrace()
-                buildInProgress = false
-                IconCapture.cleanup(CAPTURE_OWNER)
-            }
-        }
+    fun buildAtlas(sender: DiagnosticService.MessageSender): Int {
+        if (!canStart(sender)) return 0
+        prepareBake(rebuild = true, sender)
         return 1
     }
 
-    // Each captureSpecies() call is a real off-screen 3D model render (Cobblemon's own
-    // drawProfilePokemon into a 512x512 FBO) plus a full-frame CPU pixel scan for the content
-    // bounds - genuinely expensive per species, not a cheap PNG copy. Doing every enabled species
-    // (1000+ on a large modpack) back-to-back in one call, as this used to, was a real multi-second
-    // render-thread freeze the first time a player ever loads the mod (or after an ATLAS_VERSION
-    // bump ships) - the atlas *load* path already had a modest, unavoidable one-shot cost, but this
-    // *build* path was unbounded. Spread across many ticks instead, same pattern as
-    // CobbleDexJEIPlugin.continueReload().
-    //
-    // Budgeted by time and not a species count: renders run from under 10ms to over 40ms on a big
-    // pack, and four of the slow ones a tick held the game at single digit frame rates for the
-    // whole bake. Always does at least one, so a bake finishes however slow the machine is.
-    private const val CAPTURE_BUDGET_NANOS = 12_000_000L
-
-    private fun startAtlasCapture(sender: DiagnosticService.MessageSender, onlyIds: Set<String>?) {
-        val allKeys = collectSpriteKeys()
-        val keys = if (onlyIds == null) allKeys else allKeys.filter { it.key.id in onlyIds }
-        val outputDir = cacheDir()
-        Files.createDirectories(outputDir)
-        val fingerprint = installFingerprint()
-
-        IconCapture.init(CAPTURE_OWNER)
-        val images = linkedMapOf<ResolvedSpriteKey, java.awt.image.BufferedImage>()
-        val failed = mutableListOf<String>()
-        captureJob = CaptureJob(
-            keys = keys,
-            outputSize = SPRITE_SIZE,
-            sender = sender,
-            onEach = { resolved, image ->
-                if (image != null) images[resolved] = image else failed += resolved.key.id
-            },
-            onFinish = {
-                // Writing a zero-sprite atlas is strictly worse than writing nothing: it replaces a
-                // good cache with an empty one and, before the atlas chain existed, hid every
-                // shipped sprite behind it. A bake that captured nothing has nothing to say.
-                if (images.isEmpty()) {
-                    sender.send("§cSprite atlas build FAILED: 0/${keys.size} captured - keeping the existing atlas.")
-                    IconCapture.bindingFailure?.let {
-                        sender.send("§cCause: $it")
-                        sender.send("§eThis build of CobbleDex can't call the installed Cobblemon's model renderer.")
-                    } ?: sender.send("§7No sprite could be rendered - see the log for the first failure.")
-                } else {
-                    val result = finishAtlasBuild(images, failed, outputDir, fingerprint, partial = onlyIds != null)
-                    val colour = if (result.failed > 0) "§e" else "§a"
-                    sender.send("$colour Sprite atlas ready: ${result.captured}/${result.requested} captured, ${result.failed} failed".trimStart())
-                    sender.send("§7${result.atlasPath.toAbsolutePath()}")
-                    reload()
-                }
-            },
-        )
-    }
-
-    /** A sprite going into the atlas: freshly captured, or carried over from the existing cache. */
-    private class AtlasSprite(
-        val id: String,
-        val species: String,
-        val aspects: List<String>,
-        val image: java.awt.image.BufferedImage,
-    )
-
-    /** The current cache as individual sprites, so a partial bake can add to it. */
-    private fun readCachedSprites(outputDir: Path): List<AtlasSprite> {
-        val manifest = readCacheManifest() ?: return emptyList()
-        val atlas = try {
-            ImageIO.read(outputDir.resolve(ATLAS_FILE).toFile())
-        } catch (e: Exception) {
-            DebugLog.warn("Couldn't read the cached atlas to add to it: ${e.message}")
-            null
-        } ?: return emptyList()
-        return manifest.entries.map { entry ->
-            AtlasSprite(entry.id, entry.species, entry.aspects, atlas.getSubimage(entry.x, entry.y, entry.width, entry.height))
-        }
-    }
-
-    private fun finishAtlasBuild(
-        images: Map<ResolvedSpriteKey, java.awt.image.BufferedImage>,
-        failed: List<String>,
-        outputDir: Path,
-        fingerprint: String,
-        partial: Boolean,
-    ): BuildResult {
-        val fresh = images.map { (resolved, image) ->
-            AtlasSprite(resolved.key.id, resolved.renderSpecies, resolved.renderAspects.sorted(), image)
-        }
-        val freshIds = fresh.mapTo(mutableSetOf()) { it.id }
-        val carried = if (partial) readCachedSprites(outputDir).filter { it.id !in freshIds } else emptyList()
-        val sprites = (carried + fresh).sortedBy { it.id }
-        val allFailed = if (partial) {
-            (readCacheManifest()?.failed.orEmpty() + failed).distinct() - freshIds
-        } else {
-            failed
-        }
-
-        val rows = ((sprites.size + ATLAS_COLUMNS - 1) / ATLAS_COLUMNS).coerceAtLeast(1)
-        val atlasWidth = ATLAS_COLUMNS * SPRITE_SIZE
-        val atlasHeight = rows * SPRITE_SIZE
-        val atlasImage = java.awt.image.BufferedImage(atlasWidth, atlasHeight, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        val graphics = atlasImage.createGraphics()
-        val entries = mutableListOf<SpriteEntry>()
-        sprites.forEachIndexed { index, sprite ->
-            val x = (index % ATLAS_COLUMNS) * SPRITE_SIZE
-            val y = (index / ATLAS_COLUMNS) * SPRITE_SIZE
-            graphics.drawImage(sprite.image, x, y, SPRITE_SIZE, SPRITE_SIZE, null)
-            entries.add(SpriteEntry(id = sprite.id, species = sprite.species, aspects = sprite.aspects, x = x, y = y))
-        }
-        graphics.dispose()
-
-        val atlasPath = outputDir.resolve(ATLAS_FILE)
-        val manifestPath = outputDir.resolve(MANIFEST_FILE)
-        val manifest = Manifest(ATLAS_VERSION, SPRITE_SIZE, ATLAS_FILE, atlasWidth, atlasHeight, entries, fingerprint, allFailed)
-        // The two files only mean anything together: a new atlas read through an old manifest draws
-        // every Pokemon with some other Pokemon's sprite. Both are finished before either replaces
-        // anything, so a crash here can't leave half of a pair.
-        val atlasTemp = outputDir.resolve("$ATLAS_FILE.tmp")
-        val manifestTemp = outputDir.resolve("$MANIFEST_FILE.tmp")
-        ImageIO.write(atlasImage, "PNG", atlasTemp.toFile())
-        Files.writeString(manifestTemp, gson.toJson(manifest))
-        Files.move(atlasTemp, atlasPath, StandardCopyOption.REPLACE_EXISTING)
-        Files.move(manifestTemp, manifestPath, StandardCopyOption.REPLACE_EXISTING)
-        if (!partial) deleteLegacySprites(outputDir)
-
-        return BuildResult(atlasPath, manifestPath, images.size + failed.size, images.size, failed.size)
-    }
-
-    private fun deleteLegacySprites(outputDir: Path) {
-        val legacy = outputDir.resolve(LEGACY_SPRITES_DIR).toFile()
-        if (legacy.isDirectory) legacy.deleteRecursively()
-    }
-
-    /** One capture-and-write step per species, plus what to do once every key is processed. */
-    private class CaptureJob(
-        val keys: List<ResolvedSpriteKey>,
-        val outputSize: Int,
-        val sender: DiagnosticService.MessageSender,
-        val onEach: (ResolvedSpriteKey, java.awt.image.BufferedImage?) -> Unit,
-        val onFinish: () -> Unit,
-        val progressLabel: String = "Sprites",
-    ) {
-        var index = 0
-    }
-
-    @Volatile private var captureJob: CaptureJob? = null
-
-    /**
-     * Advances an in-progress sprite capture (atlas build or website export) by up to
-     * [CAPTURE_BUDGET_NANOS] of work. Driven every client tick (see [CobbleDexMod.tickClient]); a
-     * no-op call (nothing running) just checks a null reference. Waits out a resource reload, since
-     * the models it would be drawing are being replaced underneath it.
-     */
-    fun continueCapture() {
-        val job = captureJob ?: return
-        if (Minecraft.getInstance().overlay != null) return
-        val deadline = System.nanoTime() + CAPTURE_BUDGET_NANOS
-        while (job.index < job.keys.size) {
-            val resolved = job.keys[job.index]
-            try {
-                val image = IconCapture.captureSpecies(resolved.renderSpecies, resolved.renderAspects, job.outputSize)
-                job.onEach(resolved, image)
-            } catch (t: Throwable) {
-                // Driven straight from the client tick with nothing above it to catch a stray
-                // Error/Exception - unlike the old one-shot buildAtlasNow(), which ran inside a
-                // Minecraft.execute { try { ... } catch (Throwable) } block. Without this, a single
-                // bad species (or a Cobblemon API mismatch - see IconCapture.captureSpeciesToPng)
-                // would crash the game instead of just failing this one capture job.
-                job.sender.send("§cSprite capture aborted: ${t.javaClass.simpleName}: ${t.message}")
-                DebugLog.warn("Sprite capture aborted at ${resolved.key.id}: ${t.javaClass.simpleName}: ${t.message}")
-                t.printStackTrace()
-                captureJob = null
-                buildInProgress = false
-                IconCapture.cleanup(CAPTURE_OWNER)
-                return
-            }
-            job.index++
-            if (job.index == job.keys.size || job.index % 50 == 0) {
-                job.sender.send("§7${job.progressLabel}: ${job.index}/${job.keys.size}")
-            }
-            if (System.nanoTime() >= deadline) break
-        }
-        if (job.index >= job.keys.size) {
-            captureJob = null
-            try {
-                job.onFinish()
-            } catch (t: Throwable) {
-                job.sender.send("§cSprite capture failed: ${t.message ?: t.javaClass.simpleName}")
-                DebugLog.warn("Sprite capture finish failed: ${t.message}")
-                t.printStackTrace()
-            } finally {
-                buildInProgress = false
-                IconCapture.cleanup(CAPTURE_OWNER)
-            }
-        }
-    }
-
-    // For the companion Pokedex website: full-size individual PNGs (not the
-    // small REI atlas) named exactly by SpriteKey.id, so an external pipeline
-    // can match them against its own normalized species+aspects without any
-    // coupling to this mod's internal file layout.
-    fun exportWebsiteSprites(size: Int, sender: DiagnosticService.MessageSender): Int {
+    private fun canStart(sender: DiagnosticService.MessageSender): Boolean {
         if (buildInProgress) {
-            sender.send("§eA CobbleDex sprite build/export is already running.")
-            return 0
+            sender.send("§eCobbleDex is already drawing sprites. Try again when it's done.")
+            return false
         }
         if (!SpawnDataIndex.hasData()) {
             sender.send(tr("cobbledex-rei-emi-jei.cmd.no_data_short"))
-            return 0
+            return false
         }
+        return true
+    }
+
+    private class AtlasSprite(val id: String, val species: String, val aspects: List<String>, val image: BufferedImage)
+
+    /** A bake into [slot]. Starts out with the sprites the slot already has, when those still apply. */
+    private class BakeSession(
+        val slot: CacheSlot,
+        val fingerprint: String,
+        val rebuild: Boolean,
+        val sender: DiagnosticService.MessageSender,
+    ) {
+        val sprites = sortedMapOf<String, AtlasSprite>()
+        val failed = mutableSetOf<String>()
+        var drawn = 0
+    }
+
+    // both only touched on the render thread
+    private var bake: SpriteBake? = null
+    private var session: BakeSession? = null
+
+    private fun startBake(started: BakeSession, keys: List<ResolvedSpriteKey>) {
+        IconCapture.init(CAPTURE_OWNER)
+        session = started
+        bake = SpriteBake(keys, SPRITE_SIZE, hurry = started.rebuild) { resolved, image ->
+            val id = resolved.key.id
+            if (image == null) {
+                started.failed += id
+            } else {
+                started.sprites[id] = AtlasSprite(id, resolved.renderSpecies, resolved.renderAspects.sorted(), image)
+                started.drawn++
+                if (!started.rebuild && started.drawn % SAVE_EVERY == 0) save(started) {}
+            }
+        }
+    }
+
+    /** Moves a running bake or export along. Called every client tick. */
+    fun continueCapture() {
+        val running = bake ?: return
+        if (Minecraft.getInstance().overlay != null) {
+            // Packs are changing. Our own bake starts over from the cache with the new models.
+            if (session?.rebuild == false) {
+                pauseBake()
+                ensureAttempted.set(false)
+            }
+            return
+        }
+        val before = running.done
+        running.tick()
+        if (running.done / 100 != before / 100) session?.sender?.send("§7Sprites: ${running.done}/${running.total}")
+        if (!running.finished) return
+
+        val ended = session
+        stopBake()
+        if (ended == null) buildInProgress = false else finishBake(ended, running.total)
+    }
+
+    private fun stopBake() {
+        bake?.stop()
+        bake = null
+        session = null
+        IconCapture.cleanup(CAPTURE_OWNER)
+    }
+
+    private fun pauseBake() {
+        val paused = session?.takeIf { !it.rebuild } ?: return
+        stopBake()
+        buildInProgress = false
+        if (paused.drawn > 0) save(paused) {}
+    }
+
+    private fun finishBake(ended: BakeSession, requested: Int) {
+        val sender = ended.sender
+        // an atlas with nothing in it would only replace a good one
+        if (ended.drawn == 0 && (ended.sprites.isEmpty() || IconCapture.bindingFailure != null)) {
+            buildInProgress = false
+            sender.send("§cNone of the $requested sprites could be drawn, keeping the ones there were.")
+            IconCapture.bindingFailure?.let { sender.send("§cCobbleDex can't use this Cobblemon version's model renderer: $it") }
+            return
+        }
+        save(ended) {
+            loadFromDisk(ended.slot)
+            Minecraft.getInstance().execute {
+                buildInProgress = false
+                sender.send("§aSprites ready: ${ended.drawn} of $requested drawn")
+                sender.send("§7${ended.slot.atlasPath.toAbsolutePath()}")
+            }
+        }
+    }
+
+    /** Writes everything [from] has so far, on the worker, then runs [after] there. */
+    private fun save(from: BakeSession, after: () -> Unit) {
+        val sprites = from.sprites.values.toList()
+        val failed = from.failed.toList()
+        SpriteBake.worker.execute {
+            try {
+                writeSlot(from.slot, sprites, failed, from.fingerprint)
+                after()
+            } catch (e: Exception) {
+                DebugLog.warn("Couldn't save the sprite cache: $e")
+                if (session !== from) buildInProgress = false
+            }
+        }
+    }
+
+    private fun readCachedSprites(slot: CacheSlot): List<AtlasSprite> {
+        val manifest = slot.readManifest() ?: return emptyList()
+        val atlas = ImageIO.read(slot.atlasPath.toFile())
+        return manifest.entries.map {
+            AtlasSprite(it.id, it.species, it.aspects, atlas.getSubimage(it.x, it.y, it.width, it.height))
+        }
+    }
+
+    private fun writeSlot(slot: CacheSlot, sprites: List<AtlasSprite>, failed: List<String>, fingerprint: String) {
+        val rows = ((sprites.size + ATLAS_COLUMNS - 1) / ATLAS_COLUMNS).coerceAtLeast(1)
+        val atlasImage = BufferedImage(ATLAS_COLUMNS * SPRITE_SIZE, rows * SPRITE_SIZE, BufferedImage.TYPE_INT_ARGB)
+        val graphics = atlasImage.createGraphics()
+        val entries = sprites.mapIndexed { index, sprite ->
+            val x = (index % ATLAS_COLUMNS) * SPRITE_SIZE
+            val y = (index / ATLAS_COLUMNS) * SPRITE_SIZE
+            graphics.drawImage(sprite.image, x, y, SPRITE_SIZE, SPRITE_SIZE, null)
+            SpriteEntry(sprite.id, sprite.species, sprite.aspects, x, y)
+        }
+        graphics.dispose()
+        val manifest = Manifest(
+            ATLAS_VERSION, SPRITE_SIZE, slot.atlasPath.fileName.toString(),
+            atlasImage.width, atlasImage.height, entries, fingerprint, failed,
+        )
+
+        // The two files only mean anything together: a new atlas with an old manifest draws every
+        // Pokemon as some other one. So both are complete before either is swapped in.
+        Files.createDirectories(slot.atlasPath.parent)
+        val atlasTemp = slot.atlasPath.resolveSibling("${slot.atlasPath.fileName}.tmp")
+        val manifestTemp = slot.manifestPath.resolveSibling("${slot.manifestPath.fileName}.tmp")
+        ImageIO.write(atlasImage, "PNG", atlasTemp.toFile())
+        Files.writeString(manifestTemp, gson.toJson(manifest))
+        Files.move(atlasTemp, slot.atlasPath, StandardCopyOption.REPLACE_EXISTING)
+        Files.move(manifestTemp, slot.manifestPath, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** Full size PNGs for the Pokedex website, named by [SpriteKey.id] so it can match them up. */
+    fun exportWebsiteSprites(size: Int, sender: DiagnosticService.MessageSender): Int {
+        if (!canStart(sender)) return 0
+        val outputDir = PlatformHelper.getGameDir().resolve(CACHE_DIR).resolve("website-sprites")
+        Files.createDirectories(outputDir)
+        val keys = collectSpriteKeys()
+        var seen = 0
+        var failed = 0
 
         buildInProgress = true
-        sender.send("§7Exporting $size" + "x" + "$size Pokemon sprites for the website...")
-        Minecraft.getInstance().execute {
-            try {
-                val keys = collectSpriteKeys()
-                val outputDir = cacheDir().resolve("website-sprites")
-                Files.createDirectories(outputDir)
-                IconCapture.init(CAPTURE_OWNER)
-                var captured = 0
-                var failed = 0
-                captureJob = CaptureJob(
-                    keys = keys,
-                    outputSize = size,
-                    sender = sender,
-                    onEach = { resolved, image ->
-                        if (image != null) {
-                            ImageIO.write(image, "PNG", outputDir.resolve("${resolved.key.id}.png").toFile())
-                            captured++
-                        } else {
-                            failed++
-                        }
-                    },
-                    onFinish = {
-                        sender.send("§aWebsite sprite export done: $captured/${keys.size} captured, $failed failed")
-                        sender.send("§7${outputDir.toAbsolutePath()}")
-                    },
-                    progressLabel = "Exported",
-                )
-            } catch (t: Throwable) {
-                sender.send("§cWebsite sprite export failed: ${t.message ?: t.javaClass.simpleName}")
-                DebugLog.warn("Website sprite export failed: ${t.message}")
-                t.printStackTrace()
-                buildInProgress = false
-                IconCapture.cleanup(CAPTURE_OWNER)
+        sender.send("§7Exporting ${keys.size} Pokemon sprites at ${size}x$size...")
+        IconCapture.init(CAPTURE_OWNER)
+        bake = SpriteBake(keys, size, hurry = true) { resolved, image ->
+            if (image == null) failed++ else ImageIO.write(image, "PNG", outputDir.resolve("${resolved.key.id}.png").toFile())
+            if (++seen % 100 == 0) sender.send("§7Exported: $seen/${keys.size}")
+            if (seen == keys.size) {
+                sender.send("§aWebsite sprites done: ${seen - failed} exported, $failed failed")
+                sender.send("§7${outputDir.toAbsolutePath()}")
             }
         }
         return 1
@@ -563,15 +512,9 @@ object PokemonSpriteAtlas {
         val bySource: Map<IconSource, List<String>>,
     )
 
-    /**
-     * How every species the viewers surface will be drawn right now.
-     *
-     * Deliberately asks the same two questions [PokemonIconRenderer.render] asks, in the same order,
-     * so this can't report a coverage the panel doesn't actually match. Atlas membership is per
-     * entry, not global - an atlas can be loaded and still miss a form baked after it was built.
-     */
+    /** How every species is drawn right now, checked in the same order as [PokemonIconRenderer.render]. */
     fun iconCoverage(): IconCoverage {
-        val atlases = getLoadedAtlases()
+        val atlases = loadedAtlases.orEmpty()
         val buckets = mutableMapOf<IconSource, MutableList<String>>()
         for (resolved in collectSpriteKeys()) {
             val source = when {
@@ -586,7 +529,8 @@ object PokemonSpriteAtlas {
     }
 
     private fun collectSpriteKeys(): List<ResolvedSpriteKey> {
-        val queries = SpawnDataIndex.currentQueries()
+        // the shared one caches in plain maps, and this also runs on the worker
+        val queries = CobbleDexDataQueries(SpawnDataIndex.currentSnapshot())
         val names = SpawnDataIndex.allSpeciesNames.ifEmpty { SpawnDataIndex.speciesInfo.keys.sorted() }
         return names.asSequence()
             .map(SpeciesNameNormalizer::normalize)
@@ -597,124 +541,51 @@ object PokemonSpriteAtlas {
             .toList()
     }
 
-    /**
-     * Every atlas available, highest priority first - looked up in order, so a species missing from
-     * one simply falls through to the next.
-     *
-     * This used to pick a single atlas and use it for everything, which meant any cache at all hid
-     * the shipped one wholesale: a bake that failed but still wrote a valid manifest left a
-     * zero-entry cache shadowing 1372 shipped sprites, and every icon fell back to an item model.
-     * Chaining them removes that failure mode entirely - a thin or broken cache can now only fail to
-     * *add* sprites, never take the shipped ones away.
-     *
-     * The local bake goes first because it's a picture of what this install actually draws. The
-     * shipped atlas is a snapshot of one setup, so with it in front a pack that remodels a Pokemon
-     * kept the old sprite, and a Cobblemon version with different models showed the wrong one. It
-     * also used to flip: the session that finished a bake showed the bake, and the next launch went
-     * back to shipped.
-     */
-    private fun getLoadedAtlases(): List<LoadedAtlas> {
-        loadedAtlases?.let { return it }
-        if (loadAttempted) return emptyList()
-        loadAttempted = true
+    private fun newestSlot(): CacheSlot = slots.maxBy { it.lastSaved() }
 
-        // An empty cache is treated as absent everywhere: it can't contribute a sprite, and letting
-        // it into the chain would only cost a pointless lookup on every icon.
-        val cached = tryLoadCacheAtlas()?.takeIf { it.entriesById.isNotEmpty() }
-        val chain = listOfNotNull(cached, tryLoadBundledAtlas())
-        loadedAtlases = chain
-        return chain
+    /** Decodes on the calling thread and hands the textures over to the render thread. */
+    private fun loadFromDisk(slot: CacheSlot) {
+        loadStarted.set(true)
+        val cached = decodeSlot(slot)
+        val bundled = decodeBundled()
+        Minecraft.getInstance().execute { useAtlases(slot, cached, bundled) }
     }
 
-    /** The cache's manifest, without touching the atlas image. Null unless this version can use it. */
-    private fun readCacheManifest(): Manifest? {
-        val manifestPath = cacheDir().resolve(MANIFEST_FILE)
-        if (!Files.exists(manifestPath) || !Files.exists(cacheDir().resolve(ATLAS_FILE))) return null
-        return try {
-            gson.fromJson(Files.readString(manifestPath), Manifest::class.java)
-                ?.takeIf { it.version == ATLAS_VERSION && it.spriteSize == SPRITE_SIZE }
-        } catch (e: Exception) {
-            DebugLog.warn("Pokemon sprite manifest unreadable: ${e.message}")
-            null
+    private fun useAtlases(slot: CacheSlot, cached: DecodedAtlas?, bundled: DecodedAtlas?) {
+        loadedSlot = slot
+        loadedAtlases = listOfNotNull(cached, bundled).map { atlas ->
+            val textureId = ResourceLocation.fromNamespaceAndPath(CobbleDexMod.MOD_ID, atlas.name)
+            Minecraft.getInstance().textureManager.register(textureId, DynamicTexture(atlas.image))
+            LoadedAtlas(textureId, atlas.manifest.width, atlas.manifest.height, atlas.manifest.entries.associateBy { it.id })
         }
     }
 
-    private fun tryLoadCacheAtlas(): LoadedAtlas? {
-        val dir = cacheDir()
-        val manifestPath = dir.resolve(MANIFEST_FILE)
-        val atlasPath = dir.resolve(ATLAS_FILE)
-        if (!Files.exists(manifestPath) || !Files.exists(atlasPath)) return null
-
-        return try {
-            Files.newInputStream(atlasPath).use { atlasStream ->
-                loadAtlasFromStreams(
-                    manifestJson = Files.readString(manifestPath),
-                    atlasStream = atlasStream,
-                    texturePath = "pokemon_sprite_atlas_cache",
-                    sourceDescription = atlasPath.toAbsolutePath().toString(),
-                )
-            }
-        } catch (e: Exception) {
-            DebugLog.warn("Pokemon sprite atlas load failed: ${e.message}")
-            null
-        }
+    private fun decodeSlot(slot: CacheSlot): DecodedAtlas? {
+        val manifest = slot.readManifest() ?: return null
+        return decode("pokemon_sprite_atlas_cache", manifest) { Files.newInputStream(slot.atlasPath) }
     }
 
-    private fun tryLoadBundledAtlas(): LoadedAtlas? {
-        val mc = Minecraft.getInstance()
-        val manifestResource = mc.resourceManager.getResource(bundledManifestPath).orElse(null) ?: return null
-        val atlasResource = mc.resourceManager.getResource(bundledAtlasPath).orElse(null) ?: return null
-
-        return try {
-            val manifestJson = manifestResource.open().bufferedReader().use { it.readText() }
-            atlasResource.open().use { atlasStream ->
-                loadAtlasFromStreams(
-                    manifestJson = manifestJson,
-                    atlasStream = atlasStream,
-                    texturePath = "pokemon_sprite_atlas_bundled",
-                    sourceDescription = "bundled atlas",
-                )
-            }
-        } catch (e: Exception) {
-            DebugLog.warn("Bundled Pokemon sprite atlas load failed: ${e.message}")
-            null
-        }
+    private fun decodeBundled(): DecodedAtlas? {
+        val resources = Minecraft.getInstance().resourceManager
+        val manifestFile = resources.getResource(bundledManifestPath).orElse(null) ?: return null
+        val atlas = resources.getResource(bundledAtlasPath).orElse(null) ?: return null
+        val manifest = manifestFile.openAsReader().use { gson.fromJson(it, Manifest::class.java) }
+        return decode("pokemon_sprite_atlas_bundled", manifest, atlas::open)
     }
 
-    private fun loadAtlasFromStreams(
-        manifestJson: String,
-        atlasStream: InputStream,
-        texturePath: String,
-        sourceDescription: String,
-    ): LoadedAtlas? {
-        val manifest = gson.fromJson(manifestJson, Manifest::class.java) ?: return null
+    private fun decode(name: String, manifest: Manifest, openImage: () -> InputStream): DecodedAtlas? {
         if (manifest.version != ATLAS_VERSION || manifest.spriteSize != SPRITE_SIZE) {
-            // This used to fail here with nothing logged at all - which is exactly how a stale
-            // *shipped* atlas (manifest version 2, loader requiring 3) went unnoticed in every
-            // release for two months: the bundled-atlas path silently returned null and the local
-            // per-player cache quietly covered for it, so nothing ever looked broken. ShippedAtlasTest
-            // is what actually stops that file from shipping stale again; this is the field-visible
-            // half, for the day something bypasses that gate anyway.
-            DebugLog.warn(
-                "$sourceDescription rejected: manifest is version=${manifest.version}/spriteSize=" +
-                    "${manifest.spriteSize}, loader requires version=$ATLAS_VERSION/spriteSize=$SPRITE_SIZE"
-            )
+            DebugLog.warn("$name is version ${manifest.version} at ${manifest.spriteSize}px, need $ATLAS_VERSION at ${SPRITE_SIZE}px")
             return null
         }
-
-        val image = atlasStream.use { NativeImage.read(it) }
-        val texture = DynamicTexture(image)
-        val textureId = ResourceLocation.fromNamespaceAndPath(CobbleDexMod.MOD_ID, texturePath)
-        Minecraft.getInstance().textureManager.register(textureId, texture)
-        val entries = manifest.entries.associateBy { it.id }
-        DebugLog.info("Loaded Pokemon sprite atlas from $sourceDescription (${entries.size} sprites, ${manifest.width}x${manifest.height})")
-        return LoadedAtlas(textureId, manifest.width, manifest.height, entries)
-    }
-
-    private fun cacheDir(): Path = try {
-        PlatformHelper.getGameDir().resolve(CACHE_DIR)
-    } catch (_: Exception) {
-        java.nio.file.Paths.get(CACHE_DIR)
+        return try {
+            DecodedAtlas(name, manifest, openImage().use(NativeImage::read)).also {
+                DebugLog.info("Loaded $name (${manifest.entries.size} sprites)")
+            }
+        } catch (e: Exception) {
+            DebugLog.warn("Couldn't load $name: ${e.message}")
+            null
+        }
     }
 
     private fun normalizeAspects(aspects: Set<String>): Set<String> = aspects.asSequence()
