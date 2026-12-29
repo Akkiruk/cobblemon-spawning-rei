@@ -1,5 +1,6 @@
 package com.cobbledex
 
+import com.google.common.collect.Interners
 import com.cobbledex.sync.WorldFacts
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -203,6 +204,8 @@ class SpawnRules(
     private fun any(s: SpawnInfo, test: (String, String) -> Boolean): Boolean =
         s.herd?.members?.any { test(it.species, it.formAspects) } ?: test(s.pokemon, s.formAspects)
 
+    private val shared = Interners.newWeakInterner<PlaceHit>()
+
     private fun region(s: SpawnInfo, z: Zone): RegionWhere? {
         if (s.dimensions.isNotEmpty() && z.dims.isNotEmpty() && s.dimensions.none { it in z.dims }) return null
         val own = range(s.levelRange)
@@ -232,7 +235,7 @@ class SpawnRules(
         if (hits.isEmpty() && !other) return null
         // rough odds are enough for the land between places, its biomes each get their own
         val otherMix = if (!foreign) null else mixes.ifEmpty { listOf(1.0) }.average()
-        return RegionWhere(z.id, z.name, PlaceHit.merge(hits), other, own, foreign, otherMix, beat)
+        return RegionWhere(z.id, z.name, PlaceHit.merge(hits).map(shared::intern), other, own, foreign, otherMix, beat)
     }
 
     private fun biomes(s: SpawnInfo): Set<String>? {
