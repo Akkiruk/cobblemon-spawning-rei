@@ -43,7 +43,7 @@ object CategorySizer {
             return
         }
         building = true
-        thread(isDaemon = true, name = "CobbleDex-Pages", priority = Thread.MIN_PRIORITY) {
+        thread(isDaemon = true, name = "CobbleDex-Pages", priority = Thread.NORM_PRIORITY) {
             try {
                 RecipeBuildCache.getOrBuild(next)
             } catch (e: Exception) {
