@@ -26,7 +26,7 @@ Skip this part unless your world has regions with their own Pokémon lists.
 - Spawn pages name the region and the places in it, with the levels you'll meet there. A star means it's much more common in that place.
 - Pokémon the region doesn't have aren't listed for it, herds included.
 - CobbleRegions' open spawn mode works. Pokémon from other regions show up with a hover saying where they're from and roughly how much rarer they are, and the wild legendaries say you need to beat that region's champion first.
-- With CobbleTerrain, rare Pokémon only show at the places that list them, and strong ones don't show up in early places. The hover says about how many badges in.
+- If a region keeps its rare Pokémon to certain places, only those places are listed. Same for strong ones that don't show up early, the hover says about how many badges in.
 - Swarm Pokémon take turns, so those places say "Swarms some days" and whether it's out today.
 - The Obtainment tab has puzzle rewards and legendary spots, and points out when no wild spawn is listed anywhere. That last one needs the mod on the server too, CobbleDex won't guess without it.
 
