@@ -2,94 +2,47 @@
 
 All notable changes to CobbleDex REI/EMI/JEI will be documented in this file.
 
-## [2.33.9] - 2026-12-03
+## [2.34.0] - 2026-12-29
+
+Big one. The Spawn tab got redone so it makes sense even if you've never touched Cobblemon before.
 
 ### Spawns
-- Works with CobbleRegions' new open spawn mode. Pokémon from other regions still show up in a region's places, with a hover saying they're from another region and roughly how much rarer they are there. The region's own Pokémon look like before. Regional mode is the same as it was.
-- In open mode the wild legendaries, mythicals, ultra beasts and paradox Pokémon say you need to beat that region's champion first.
-- With CobbleTerrain, strong Pokémon (final evolutions, pseudo legendaries and the like) don't show up in early places anymore. Where it depends on how far in you are, the hover says about how many badges in.
-- Starters from the pack's own spawns only show in places that suit their type, and say they're rarer there.
-- After a /reload on a server the spawn pages catch up on their own, no rejoining. Same in singleplayer.
-
-## [2.33.8] - 2026-12-02
-
-### Spawns
-- With CobbleTerrain, a region's rarer Pokémon only show up at the places that list them. CobbleDex used to show their normal spawns all over that region anyway. Those are hidden now, only the real places are left.
-- Swarm Pokémon take turns, so a place that has one doesn't always have it. Those places say "Swarms some days" when you hover them, and whether it's out today or not.
-
-## [2.33.7] - 2026-12-01
-
-### Spawns
-- Hovering a row like "74 places around Sinnoh" listed 24 places and then said "+50 more (hover)", inside a tooltip you can't hover. The whole list fits in the tooltip now, a few places per line. Only a truly huge list gets cut off, and it just says how many are left.
-- Same for the biome lists you get when hovering a biome type or a "+N more" on the detail pages.
-
-## [2.33.6] - 2026-12-01
-
-### Spawns
-- A region could show two rows like "3 places around Johto" and "55 places around Johto" with nothing saying why. Places only get split up now when something you'd notice is different, and that difference is written under the row: a habitat, a rarity, "Needs open sky", "Near Lightning Rod" and so on. Everything else goes into one row.
-- Spawns that come from a habitat say so, with how many days of its cycle they're there. Before, a habitat landing in "Anywhere in" looked like a normal wild spawn all over the place.
-- Rows now mention blocks a spawn needs nearby, so Magnemite's lightning rod spawns don't look like they happen anywhere.
-- Names that come in lowercase, like "outer Kanto", start with a capital.
-
-## [2.33.5] - 2026-12-01
-
-### Spawns
-- "Where to find" doesn't turn into 13 pages of the same row anymore. When a Pokémon shows up all over a region the same way, that's one row like "68 places around Hoenn" with its level range, the starred places named under it, and the full list when you hover.
-- Places that really are different (another rarity, only at night, a gift) still get their own rows.
-- If every place has the same rarity it's said once at the top instead of "Common" on every line.
-- Dropped the "#1+" at the end of each row. There's a short line at the top now saying to hover for more and that the next pages go through each way it spawns.
-- Regions with starred places come first, then the ones with the most places. Dimensions and regions with no named places go last, together under "Anywhere in".
-- Long place names wrap instead of getting cut off with "...".
-- On the detail pages, the list of outer lands and whole dimensions has its own "Also anywhere in:" label and level line, so it's readable.
-
-## [2.33.4] - 2026-12-01
+- The first page is "Where to find" the Pokémon. Every place gets a row under its region (or the mod that adds it), with how rare it is there, the levels, and small notes like "At night", "When it rains" or "Fishing with a rod". Hover a row for the full rundown.
+- When a Pokémon shows up all over a region the same way, that's one row like "68 places around Hoenn", and the full list is in the hover. Places only get their own row when something about them is really different.
+- The pages after that go through each way it spawns in plain words: Where, When, What it needs. "Not at Night" instead of "Time: NOT Night", that kind of thing.
+- Rows mention blocks a spawn needs nearby, so Magnemite's lightning rod spawns don't look like they happen anywhere.
+- Spawns that come from a habitat say so, with how many days of its cycle they're there.
+- Gifts, in-game trades, events and one-time encounters can show up here too. Pokémon you can only get that way finally have a Spawn tab at all.
+- Biomes use their own in-game names, so they follow your language. Ones that mods sort into region folders get grouped by region.
+- If a datapack changes one of Cobblemon's spawn files (or another mod's), you only see the datapack's version. On servers the old spawns used to be listed right next to the new ones.
 
 ### Search
-- You can search by place. Type a region or a place name in REI, EMI or JEI, like "forest" or a modded region's name, and you get the Pokémon that spawn there. Gifts and trades count too.
+- You can search by place. Type a region or a place name in REI, EMI or JEI, like "forest", and you get the Pokémon that spawn there. Gifts and trades count too.
 - JEI only gets the first few places per Pokémon, since every extra search word ends up as another line on its hover tooltip.
 
-## [2.33.3] - 2026-12-01
+### Worlds split into regions
+Skip this part unless your world has regions with their own Pokémon lists.
 
-### Spawns
-- Gifts, in-game trades, event spawns and one-time encounters can show up on the Spawn tab now. They get their own row on the "Where to find" page, labelled Gift, Trade, Event or One-time, in the right region, plus a "Special encounters" page with the details.
-- Pokémon you can only get that way finally have a Spawn tab at all.
+- Spawn pages name the region and the places in it, with the levels you'll meet there. A star means it's much more common in that place.
+- Pokémon the region doesn't have aren't listed for it, herds included.
+- CobbleRegions' open spawn mode works. Pokémon from other regions show up with a hover saying where they're from and roughly how much rarer they are, and the wild legendaries say you need to beat that region's champion first.
+- With CobbleTerrain, rare Pokémon only show at the places that list them, and strong ones don't show up in early places. The hover says about how many badges in.
+- Swarm Pokémon take turns, so those places say "Swarms some days" and whether it's out today.
+- The Obtainment tab has puzzle rewards and legendary spots, and points out when no wild spawn is listed anywhere. That last one needs the mod on the server too, CobbleDex won't guess without it.
+
+### Lag
+- Uses a lot less memory in worlds with loads of places, around 260 MB less in the biggest one I have.
+- Joining one of those worlds doesn't stutter for 10 seconds anymore.
+
+### Servers
+- With the mod on the server, players get the server's `special_obtainment` files too. Mixing old and new versions is fine.
+- After a /reload the spawn pages catch up on their own, no rejoining. Same in singleplayer.
+- When the server's data arrived while the list was still loading, it could get missed until you rejoined.
+- A spawn file with its mod requirement written wrong could stop the server from sending anything to anybody.
 
 ### For pack and mod makers
 - `special_obtainment` entries take a few new optional fields: `kind`, `biome` and `level`. Old entries work exactly like before and stay on the Obtainment tab only. `description` and `notes` can be lang keys. The format is written up in docs/SPAWN_SOURCES.md.
 
-### Servers
-- With the server companion installed, players get the server's `special_obtainment` files too, so entries from server-only datapacks show up for them. Mixing old and new versions of the companion and client is fine.
-
-## [2.33.2] - 2026-12-01
-
-The Spawn tab should make sense now even if you've never touched Cobblemon before.
-
-### Spawns
-- The first page is "Where to find" the Pokémon. Every place gets its own row under its region (or the mod that adds it), best odds at the top. Each row shows how rare it is there, the levels, and small notes like "At night", "When it rains" or "Fishing with a rod".
-- On worlds split into regions those rows are the region's own places with their levels, and the star from 2.33.1 shows up there too.
-- Rows end with a number like #3. That's the page further along with everything about that spawn, and those pages say "Way 3 of 7" at the bottom. Hover a row for the full rundown.
-- Pokémon that turn up in 40 places don't get one giant wall anymore. The list runs over a few pages and keeps its region headings.
-- Biomes from mods that put them in region folders, like `mod:region/place`, get named and grouped by region even without a region mod, instead of showing as "Place Region Spot". Biome tags full of those places get opened up into the actual places.
-- The detail pages list their biomes by region too, and read in plain words: Where, When, What it needs. "Not at Night" instead of "Time: NOT Night", that kind of thing.
-- Biomes use their own in-game names, so they follow your language.
-
-## [2.33.1] - 2026-11-28
-
-### Spawns
-- If a datapack changes one of Cobblemon's spawn files (or another mod's), you only see the datapack's version. On servers the old spawns used to be listed right next to the new ones, even when the pack had turned them off.
-
-### Fixes
-- REI sometimes reloaded one extra time after joining a server because it caught the Pokémon list half built.
-- When the server's data arrived while the list was still loading, it could get missed until you rejoined.
-- A spawn file with its mod requirement written wrong could stop the server from sending anything to anybody.
-
-### Worlds split into regions
-Skip this part unless your world has regions with their own Pokémon lists. Without those your spawn pages look the way they always did.
-
-- Spawn pages name the region and the places in it, with the levels you'll meet there. A star means it's much more common in that place.
-- Pokémon the region doesn't have aren't listed for it, herds included.
-- The Obtainment tab points out when no wild spawn is listed anywhere, plus what else you can try. That needs the mod on the server too, CobbleDex won't guess without it.
-- Puzzle rewards and legendary spots show up there as well.
 ## [2.32.19] - 2026-12-29
 
 ### Icons
