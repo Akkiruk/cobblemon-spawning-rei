@@ -27,6 +27,8 @@ object RecipeBuildCache {
     fun getOrBuild(category: DexCategory): List<RecipeHandle> =
         cache.get(SpawnDataIndex.dataVersion, category.id) { category.buildAllRecipes() }
 
+    fun isBuilt(category: DexCategory) = cache.peek(SpawnDataIndex.dataVersion, category.id) != null
+
     /** True while another thread is building [category]'s recipes for the current data version. */
     fun isBuilding(category: DexCategory): Boolean =
         cache.isComputing(SpawnDataIndex.dataVersion, category.id)

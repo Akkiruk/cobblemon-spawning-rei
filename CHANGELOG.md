@@ -90,6 +90,17 @@ Skip this part unless your world has regions with their own Pokémon lists. With
 - Pokémon the region doesn't have aren't listed for it, herds included.
 - The Obtainment tab points out when no wild spawn is listed anywhere, plus what else you can try. That needs the mod on the server too, CobbleDex won't guess without it.
 - Puzzle rewards and legendary spots show up there as well.
+## [2.32.19] - 2026-12-29
+
+### Icons
+- Joining a world or server lagged for a good while, because CobbleDex was drawing an icon of every Pokémon right then. It takes its time in the background now, so it takes longer to finish but you shouldn't feel it. Until then you see the icons that come with the mod.
+- On servers with a resource pack it did that all over again on every single join. The icons get saved and reused now.
+- Quitting halfway through no longer throws away the ones it already had.
+- Switching between singleplayer and a server keeps the icons for both.
+
+### Lag
+- There was also a freeze a few seconds after joining, from getting all the recipe pages ready. Gone.
+- With REI the game could hang for up to 5 seconds while joining, waiting on a reload REI had already given up on.
 
 ## [2.32.18] - 2026-11-23
 

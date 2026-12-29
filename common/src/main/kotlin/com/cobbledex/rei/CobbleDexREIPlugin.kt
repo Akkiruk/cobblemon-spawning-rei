@@ -68,6 +68,22 @@ open class CobbleDexREIPlugin : REIClientPlugin {
         } catch (_: ClassNotFoundException) { false }
     }
 
+    // not in REI's api
+    private val wantedReloads by lazy {
+        runCatching { Class.forName("me.shedaniel.rei.impl.common.plugins.ReloadManagerImpl").getMethod("countUninterruptedRunningReloadTasks") }.getOrNull()
+    }
+
+    // REI reloads twice when you join and freezes the game till the first one gives up, 5 s at most. So this
+    // doesn't sit in the load itself, and leaves when its reload has been called off
+    private fun loaded(): Boolean {
+        val loading = SpawnDataIndex.loading() ?: return true
+        while (!loading.isDone) {
+            if (wantedReloads?.invoke(null) == 0) return false
+            Thread.sleep(20)
+        }
+        return true
+    }
+
     override fun registerEntryTypes(registry: EntryTypeRegistry) {
         if (emiActive) return
         try {
@@ -112,7 +128,7 @@ open class CobbleDexREIPlugin : REIClientPlugin {
     override fun registerDisplays(registry: DisplayRegistry) {
         if (emiActive) return
         ensureEntryTypeAvailable()
-        SpawnDataIndex.ensureLoaded()
+        if (!loaded()) return
         val config = CobbleDexConfig.get()
 
         for (def in DexCategory.ALL) {
@@ -132,7 +148,7 @@ open class CobbleDexREIPlugin : REIClientPlugin {
 
     /** Species/form filter chain shared by [registerEntries] and [registerCollapsibleEntries]. */
     private fun buildPokemonStacks(): Pair<List<PokemonStackEntry>, Int> {
-        SpawnDataIndex.ensureLoaded()
+        if (!loaded()) return emptyList<PokemonStackEntry>() to 0
         val config = CobbleDexConfig.get()
         val queries = SpawnDataIndex.currentQueries()
 

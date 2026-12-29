@@ -64,9 +64,6 @@ object CobbleDexMod {
      */
     fun tickClient() {
         RecipeViewerReloader.tick()
-        // A sprite atlas build/export in progress captures a few species per tick (each is a real
-        // GPU render, not a cheap copy) - driven every tick, not the once-a-second cadence below,
-        // so it finishes in a reasonable time while still never doing more than a handful per frame.
         PokemonSpriteAtlas.continueCapture()
 
         if (++tickCounter < SAMPLE_INTERVAL_TICKS) return
@@ -88,9 +85,6 @@ object CobbleDexMod {
         }
 
         if (SpawnDataIndex.isFullyLoaded()) {
-            // Fires once per session, right as data finishes loading - builds the icon/render
-            // atlas automatically if no valid cache exists yet, so players never have to know
-            // /cobbledex sprites build exists (see PokemonSpriteAtlas.ensureAtlas).
             PokemonSpriteAtlas.ensureAtlas()
             // Spread the per-category panel-measurement cost over idle ticks so the first open of
             // each REI/JEI/EMI category isn't a visible hitch.
@@ -114,7 +108,7 @@ object CobbleDexMod {
      */
     fun onJoinedWorld() {
         tickCounter = 0
-        PokemonSpriteAtlas.resetEnsureAttempt()
+        PokemonSpriteAtlas.onJoinedWorld()
         refreshLocalDatapackLayer()
         ServerSyncRuntime.localReload = WorldView::onJoin
         WorldView.onJoin()
@@ -147,7 +141,7 @@ object CobbleDexMod {
     /** Left the world. See [onJoinedWorld] for why this no longer forces a resample. */
     fun onLeftWorld() {
         tickCounter = 0
-        PokemonSpriteAtlas.resetEnsureAttempt()
+        PokemonSpriteAtlas.onLeftWorld()
         WorldView.onLeave()
     }
 }
