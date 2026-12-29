@@ -81,12 +81,14 @@ object WorldFactsCollector {
         if (places.isEmpty() && regions.isEmpty()) null
         else {
             val reachable = places.values.mapTo(HashSet()) { it.region }
+            val tables = manager.listResources("loot_table/reward") { it.path.endsWith(".json") }
             val finds = terrain?.finds(
                 exists = { id -> resource(manager, id, "worldgen/structure", "json") != null },
                 structure = { id -> resource(manager, id, "structure", "nbt") },
                 rewards = { id ->
-                    manager.listResources("loot_table/reward/${id.substringAfter(':')}") { it.namespace == id.substringBefore(':') }
-                        .values.map { r -> r.openAsReader().use { it.readText() } }
+                    val (namespace, path) = id.split(':', limit = 2)
+                    val folder = "loot_table/reward/$path/"
+                    tables.filterKeys { it.path.startsWith(folder) && it.namespace == namespace }.values.map { r -> r.openAsReader().use { it.readText() } }
                 },
             ).orEmpty().filter { it.region in reachable }
             val starters = if (terrain == null) emptyMap() else starters()

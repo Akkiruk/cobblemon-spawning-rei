@@ -66,7 +66,7 @@ object WorldView {
             } catch (e: Exception) {
                 DebugLog.warn("Could not read the regions' spawn rules: ${e.message}")
             }
-        }, "CobbleDex-WorldFacts").apply { isDaemon = true }.start()
+        }, "CobbleDex-WorldFacts").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
     fun onLeave() {
