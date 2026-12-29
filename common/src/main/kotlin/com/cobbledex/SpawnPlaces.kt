@@ -1,5 +1,7 @@
 package com.cobbledex
 
+import com.google.common.collect.Interners
+
 import kotlin.math.roundToInt
 
 /**
@@ -84,6 +86,9 @@ object SpawnPlaces {
         val vague: Boolean get() = rows.all { r -> (r.members.ifEmpty { listOf(r) }).all { it.place.kind == Kind.LAND || it.place.kind == Kind.DIMENSION } }
         val places: Int get() = rows.sumOf { it.size }
     }
+
+    // the same few hundred places turn up for every species
+    private val shared = Interners.newWeakInterner<Place>()
 
     /** A region with more rows than this gets its alike places folded into one row. */
     private const val FEW_ROWS = 6
@@ -272,6 +277,7 @@ object SpawnPlaces {
      * The where-page for a species: one row per place, grouped by region, best odds first.
      * [specialWay] is the page number of the special-sources page, if there is one.
      */
+    @Suppress("UNCHECKED_CAST")
     fun sections(
         ways: List<SpawnWays.SortedSpawnEntry>,
         specials: List<ObtainmentInfo>,
@@ -283,6 +289,8 @@ object SpawnPlaces {
         fun add(place: Place, visit: Visit) {
             visits.getOrPut(place.key) { place to mutableListOf() }.second.add(visit)
         }
+        // most of a region's places get the same visits, and with nine regions that's a million of them
+        val same = HashMap<Any, Any>()
         for (way in ways) {
             for (s in way.sources.ifEmpty { listOf(way.spawn) }) {
                 val hints = hintsFor(s)
@@ -290,7 +298,8 @@ object SpawnPlaces {
                 for (place in placesFor(s, lookup)) {
                     // a habitat row is already named after the habitat
                     val own = if (place.kind == Kind.HABITAT) hints - habitatHint else hints
-                    add(place, Visit(way.overallIndex, s.bucket, null, s.weight * place.scale.toFloat(), place.levels ?: s.levelRange.ifBlank { null }, own.filterNotNull() + place.notes))
+                    val visit = Visit(way.overallIndex, s.bucket, null, s.weight * place.scale.toFloat(), place.levels ?: s.levelRange.ifBlank { null }, own.filterNotNull() + place.notes)
+                    add(place, same.getOrPut(visit) { visit } as Visit)
                 }
             }
         }
@@ -303,7 +312,8 @@ object SpawnPlaces {
         }
 
         val rows = visits.values.map { (place, list) ->
-            Row(place, list.distinct(), best = place.often || (bestToken != null && place.source == bestToken))
+            val met = list.distinct()
+            Row(shared.intern(place), same.getOrPut(met) { met } as List<Visit>, best = place.often || (bestToken != null && place.source == bestToken))
         }
         // starred places first, then the regions with the most places, whole dimensions last
         return rows.groupBy { it.place.region }

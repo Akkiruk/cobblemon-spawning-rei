@@ -1,6 +1,8 @@
 package com.cobbledex
 
+import com.google.common.collect.Interners
 import com.cobbledex.sync.WorldFacts
+import java.util.IdentityHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -149,6 +151,9 @@ class SpawnRules(
     }
 
     private val resolved = HashMap<Pair<List<String>, List<String>>, Set<String>?>()
+    // a herd's listed under everybody in it, so each of them comes by as often as the herd is big
+    private val herds = HashMap<Pair<SpawnInfo, List<Zone>>, SpawnWhere>()
+    private val inZone = IdentityHashMap<Set<String>, HashMap<Zone, Set<String>>>()
     private val named = HashMap<Pair<WorldFacts.Place, String>, List<WorldFacts.Listed>>()
 
     /** Unless [sure], a species that would lose every spawn keeps them all as they were. */
@@ -177,9 +182,10 @@ class SpawnRules(
         val byMembers = zones.groupBy { z -> herd.members.filter { permits(z, it.species, it.formAspects) } }
         return byMembers.mapNotNull { (members, where) ->
             val self = members.firstOrNull { it.species == s.pokemon && it.formAspects == s.formAspects } ?: return@mapNotNull null
-            fun at(m: HerdMemberRef) = SpawnWhere(
-                where.mapNotNull { region(s.copy(pokemon = m.species, formAspects = m.formAspects, levelRange = m.levelRange ?: s.levelRange), it) }
-            )
+            fun at(m: HerdMemberRef): SpawnWhere {
+                val one = s.copy(pokemon = m.species, formAspects = m.formAspects, levelRange = m.levelRange ?: s.levelRange)
+                return herds.getOrPut(one to where) { SpawnWhere(where.mapNotNull { region(one, it) }) }
+            }
             val mine = at(self)
             if (mine.regions.isEmpty()) return@mapNotNull null
             val shown = members.mapNotNull { m ->
@@ -203,6 +209,8 @@ class SpawnRules(
     private fun any(s: SpawnInfo, test: (String, String) -> Boolean): Boolean =
         s.herd?.members?.any { test(it.species, it.formAspects) } ?: test(s.pokemon, s.formAspects)
 
+    private val shared = Interners.newWeakInterner<PlaceHit>()
+
     private fun region(s: SpawnInfo, z: Zone): RegionWhere? {
         if (s.dimensions.isNotEmpty() && z.dims.isNotEmpty() && s.dimensions.none { it in z.dims }) return null
         val own = range(s.levelRange)
@@ -215,7 +223,7 @@ class SpawnRules(
         val here = when {
             z.biomes == null -> if (z.id == ELSEWHERE) wanted?.filterTo(HashSet()) { it !in facts.places } else wanted
             wanted == null -> z.biomes
-            else -> wanted.filterTo(HashSet()) { it in z.biomes }
+            else -> inZone.getOrPut(wanted) { HashMap() }.getOrPut(z) { wanted.filterTo(HashSet()) { it in z.biomes } }
         }
         var other = here == null
         val hits = ArrayList<PlaceHit>()
@@ -232,7 +240,7 @@ class SpawnRules(
         if (hits.isEmpty() && !other) return null
         // rough odds are enough for the land between places, its biomes each get their own
         val otherMix = if (!foreign) null else mixes.ifEmpty { listOf(1.0) }.average()
-        return RegionWhere(z.id, z.name, PlaceHit.merge(hits), other, own, foreign, otherMix, beat)
+        return RegionWhere(z.id, z.name, PlaceHit.merge(hits).map(shared::intern), other, own, foreign, otherMix, beat)
     }
 
     private fun biomes(s: SpawnInfo): Set<String>? {

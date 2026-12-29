@@ -261,12 +261,27 @@ class TerrainFiles(
         return out
     }
 
+    // Unpacked they're gigabytes together, so this goes through each with a small window and only makes
+    // text of what's behind a command. The end of the window comes by again with the next read
     private fun spawned(nbt: ByteArray): List<Pair<String, Int>> {
-        val raw = runCatching { GZIPInputStream(ByteArrayInputStream(nbt)).readBytes() }.getOrDefault(nbt)
-        return SPAWN_COMMAND.findAll(String(raw, Charsets.ISO_8859_1))
-            .map { it.groupValues[1] to it.groupValues[2].toInt() }
-            .groupBy({ it.first }, { it.second })
-            .map { (species, levels) -> species to levels.max() }
+        val zipped = nbt.size > 2 && nbt[0] == 0x1f.toByte() && nbt[1] == 0x8b.toByte()
+        val stream = if (zipped) GZIPInputStream(ByteArrayInputStream(nbt), 1 shl 14) else ByteArrayInputStream(nbt)
+        val levels = LinkedHashMap<String, Int>()
+        val window = ByteArray(1 shl 16)
+        var held = 0
+        while (true) {
+            val read = stream.read(window, held, window.size - held)
+            val end = held + read.coerceAtLeast(0)
+            val last = if (read < 0) end else end - LONGEST
+            for (at in 0 until last) {
+                if (window[at] != COMMAND[0] || !COMMAND.indices.all { at + it < end && window[at + it] == COMMAND[it] }) continue
+                val (species, level) = SPAWN_COMMAND.matchAt(String(window, at, minOf(LONGEST, end - at), Charsets.ISO_8859_1), 0)?.destructured ?: continue
+                levels.merge(species, level.toInt(), ::maxOf)
+            }
+            if (read < 0) return levels.toList()
+            held = end - last.coerceAtLeast(0)
+            System.arraycopy(window, end - held, window, 0, held)
+        }
     }
 
     companion object {
@@ -278,6 +293,8 @@ class TerrainFiles(
         private const val HUB = 200.0
         private const val HUB_EDGE = 200.0
         private val SHARED = setOf("shared", "cave")
+        private val COMMAND = "pokespawnat ".toByteArray()
+        private const val LONGEST = 200
         private val SPAWN_COMMAND = Regex("pokespawnat \\S+ \\S+ \\S+ ([a-z0-9_]+) level=(\\d+)")
         private val ITEM_ENTRY = Regex("\"name\"\\s*:\\s*\"([a-z0-9_.-]+:[a-z0-9_/.-]+)\"")
 
